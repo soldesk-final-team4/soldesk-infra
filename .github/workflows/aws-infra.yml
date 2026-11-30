@@ -14,6 +14,7 @@ on:
       - ".github/workflows/aws-infra.yml"
 
   # 수동 실행 옵션
+
   workflow_dispatch:
     inputs:
       operation:
@@ -26,6 +27,19 @@ on:
           - apply
           - destroy-plan
           - destroy
+
+      destroy_target:
+        description: "Select destroy target"
+        required: true
+        default: "none"
+        type: choice
+        options:
+          - none
+          - all
+          - module.network
+          - module.eks
+          - module.rds
+          - module.ecr
 
       confirm_destroy:
         description: "Confirm ALL managed AWS resources deletion"
@@ -45,7 +59,6 @@ env:
   TF_INPUT: "false"
 
 jobs:
-
   # ==========================================
   # CI: Terraform 코드 검증
   # ==========================================
@@ -107,7 +120,6 @@ jobs:
       cancel-in-progress: false
 
     steps:
-
       # Destroy 실행 확인
       - name: Confirm Destroy
         if: >
@@ -175,10 +187,28 @@ jobs:
             inputs.operation == 'destroy-plan' ||
             inputs.operation == 'destroy'
           )
+        env:
+          DESTROY_TARGET: ${{ inputs.destroy_target }}
         run: |
-          terraform plan -destroy -input=false \
-            -lock-timeout=5m \
-            -out=tfplan-destroy
+          case "$DESTROY_TARGET" in
+            all)
+              terraform plan -destroy -input=false \
+                -lock-timeout=5m \
+                -out=tfplan-destroy
+              ;;
+
+            module.network|module.eks|module.rds|module.ecr)
+              terraform plan -destroy -input=false \
+                -lock-timeout=5m \
+                -target="$DESTROY_TARGET" \
+                -out=tfplan-destroy
+              ;;
+
+            *)
+              echo "ERROR: Select a valid destroy target."
+              exit 1
+              ;;
+          esac
 
       # ======================================
       # 전체 인프라 삭제
