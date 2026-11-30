@@ -1,3 +1,6 @@
+#------------------------------------------------------------------------------
+# 프로젝트 / Provider
+#------------------------------------------------------------------------------
 variable "project_name" {
   description = "Project name"
   type        = string
@@ -10,6 +13,18 @@ variable "environment" {
   default     = "dev"
 }
 
+variable "team" {
+  description = "팀 이름 (공통 태그)"
+  type        = string
+  default     = "Team4"
+}
+
+variable "extra_tags" {
+  description = "provider default_tags에 추가할 공통 태그"
+  type        = map(string)
+  default     = {}
+}
+
 variable "aws_region" {
   description = "AWS Region"
   type        = string
@@ -17,24 +32,119 @@ variable "aws_region" {
 }
 
 variable "aws_account_id" {
-  description = "AWS Account ID"
+  description = "AWS Account ID (12자리). terraform.tfvars로 입력"
   type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id는 12자리 숫자여야 합니다."
+  }
 }
 
+#------------------------------------------------------------------------------
+# Network: 기본
+#------------------------------------------------------------------------------
 variable "name_prefix" {
   description = "리소스 명명규칙 접두사"
   type        = string
   default     = "SOL"
 }
 
+variable "resource_names" {
+  description = "리소스 이름 중간 부분 재정의 (허용 키는 모듈 variables.tf 참고). 비워 두면 기본값 사용"
+  type        = map(string)
+  default     = {}
+}
+
+#------------------------------------------------------------------------------
+# Network: VPC
+#------------------------------------------------------------------------------
 variable "vpc_cidr" {
   description = "VPC CIDR"
   type        = string
   default     = "10.10.0.0/16"
 }
 
+variable "enable_dns_support" {
+  description = "VPC DNS 확인 활성화"
+  type        = bool
+  default     = true
+}
+
+variable "enable_dns_hostnames" {
+  description = "VPC DNS 호스트 이름 활성화"
+  type        = bool
+  default     = true
+}
+
+#------------------------------------------------------------------------------
+# Network: Subnet
+#------------------------------------------------------------------------------
+variable "public_subnets" {
+  description = "Public Subnet (key = AZ 접미사)"
+  type = map(object({
+    cidr = string
+    az   = string
+  }))
+  default = {
+    a = { cidr = "10.10.1.0/24", az = "ap-northeast-2a" }
+    c = { cidr = "10.10.2.0/24", az = "ap-northeast-2c" }
+  }
+}
+
+variable "private_app_subnets" {
+  description = "Private APP Subnet (EKS Node 및 Pod)"
+  type = map(object({
+    cidr = string
+    az   = string
+  }))
+  default = {
+    a = { cidr = "10.10.11.0/24", az = "ap-northeast-2a" }
+    c = { cidr = "10.10.12.0/24", az = "ap-northeast-2c" }
+  }
+}
+
+variable "private_db_subnets" {
+  description = "Private DB Subnet (RDS)"
+  type = map(object({
+    cidr = string
+    az   = string
+  }))
+  default = {
+    a = { cidr = "10.10.21.0/24", az = "ap-northeast-2a" }
+    c = { cidr = "10.10.22.0/24", az = "ap-northeast-2c" }
+  }
+}
+
+variable "map_public_ip_on_launch" {
+  description = "Public Subnet 인스턴스 공인 IP 자동 할당"
+  type        = bool
+  default     = true
+}
+
+variable "public_subnet_tags" {
+  description = "Public Subnet 추가 태그 (AWS LB Controller용)"
+  type        = map(string)
+  default     = { "kubernetes.io/role/elb" = "1" }
+}
+
+variable "private_app_subnet_tags" {
+  description = "Private APP Subnet 추가 태그 (internal LB용)"
+  type        = map(string)
+  default     = { "kubernetes.io/role/internal-elb" = "1" }
+}
+
+variable "private_db_subnet_tags" {
+  description = "Private DB Subnet 추가 태그"
+  type        = map(string)
+  default     = {}
+}
+
+#------------------------------------------------------------------------------
+# Network: NAT / 라우팅
+#------------------------------------------------------------------------------
 variable "nat_gateway_mode" {
-  description = "single: AZ-a에만 NAT / per_az: AZ-a, AZ-c 각각 NAT"
+  description = "single: nat_primary_az_key에만 NAT / per_az: Public Subnet마다 NAT"
   type        = string
   default     = "single" # 개발: single, 가용성 필요 시 per_az
 
@@ -42,6 +152,51 @@ variable "nat_gateway_mode" {
     condition     = contains(["single", "per_az"], var.nat_gateway_mode)
     error_message = "nat_gateway_mode는 'single' 또는 'per_az'만 가능합니다."
   }
+}
+
+variable "nat_primary_az_key" {
+  description = "single 모드에서 NAT를 둘 AZ key"
+  type        = string
+  default     = "a"
+}
+
+variable "default_route_cidr" {
+  description = "기본 경로 대상 CIDR"
+  type        = string
+  default     = "0.0.0.0/0"
+}
+
+#------------------------------------------------------------------------------
+# Network: Security Group
+#------------------------------------------------------------------------------
+variable "alb_allowed_cidrs" {
+  description = "ALB 접근 허용 CIDR"
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
+variable "alb_https_port" {
+  description = "ALB HTTPS 포트"
+  type        = number
+  default     = 443
+}
+
+variable "alb_http_port" {
+  description = "ALB HTTP 포트 (HTTPS Redirect용)"
+  type        = number
+  default     = 80
+}
+
+variable "eks_node_target_port" {
+  description = "ALB -> EKS Node 대상 포트"
+  type        = number
+  default     = 80
+}
+
+variable "bastion_ssh_port" {
+  description = "Bastion SSH 포트"
+  type        = number
+  default     = 22
 }
 
 variable "bastion_allowed_cidrs" {
@@ -59,4 +214,22 @@ variable "bastion_allowed_cidrs" {
     condition     = !contains(var.bastion_allowed_cidrs, "0.0.0.0/0")
     error_message = "Bastion SSH를 0.0.0.0/0으로 열 수 없습니다."
   }
+}
+
+variable "db_port" {
+  description = "RDS(PostgreSQL) 포트"
+  type        = number
+  default     = 5432
+}
+
+variable "rds_additional_allowed_cidrs" {
+  description = "RDS 접근 추가 허용 CIDR (Tailscale 출발지 등)"
+  type        = list(string)
+  default     = []
+}
+
+variable "egress_all_cidr" {
+  description = "Bastion, EKS Node, RDS Outbound 대상 CIDR"
+  type        = string
+  default     = "0.0.0.0/0"
 }

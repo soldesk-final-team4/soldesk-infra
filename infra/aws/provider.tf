@@ -4,11 +4,11 @@ provider "aws" {
   allowed_account_ids = [var.aws_account_id]
 
   default_tags {
-    tags = {
+    tags = merge({
       Project     = var.project_name
       Environment = var.environment
       ManagedBy   = "Terraform"
-      Team        = "Team4"
-    }
+      Team        = var.team
+    }, var.extra_tags)
   }
 }
