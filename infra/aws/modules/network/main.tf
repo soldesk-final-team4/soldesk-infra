@@ -8,7 +8,7 @@
 #------------------------------------------------------------------------------
 locals {
   # single: a만 / per_az: a, c 모두
-  nat_keys = var.nat_gateway_mode == "single" ? ["a"] : keys(var.public_subnets)
+  nat_keys = var.nat_gateway_mode == "per_az" ? ["a"] : keys(var.public_subnets)
 }
 
 #------------------------------------------------------------------------------
