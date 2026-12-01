@@ -55,7 +55,7 @@ module "ecr" {
 # Bastion EC2
 # =====================================
 module "bastion" {
-  source = "./modules/bastion"
+  source = "./modules/ec2"
 
   # EC2 기본 설정
   instance_name = "SOL-bastion-EC2"
