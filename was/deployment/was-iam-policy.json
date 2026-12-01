@@ -1,0 +1,7 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "ApprovedFoodImages", "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"], "Resource": "arn:aws:s3:::YOUR_IMAGE_BUCKET/approved/*"},
+    {"Sid": "ApplicationDBSecret", "Effect": "Allow", "Action": ["secretsmanager:GetSecretValue"], "Resource": "YOUR_APPLICATION_DB_SECRET_ARN"}
+  ]
+}

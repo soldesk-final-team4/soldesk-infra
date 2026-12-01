@@ -1,0 +1,38 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-soldining}
+      MYSQL_USER: ${MYSQL_USER:-soldining}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+    command: [--character-set-server=utf8mb4, --collation-server=utf8mb4_0900_ai_ci]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: [CMD-SHELL, 'mysql --protocol=TCP -h 127.0.0.1 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD" "$$MYSQL_DATABASE" -e "SELECT 1" >/dev/null 2>&1']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  init:
+    build: .
+    env_file: .env
+    depends_on:
+      db: {condition: service_healthy}
+    command: [sh, -c, 'flask --app app init-db && if [ "$$DEMO_MODE" = true ]; then flask --app app seed-demo; fi']
+    restart: 'no'
+  was:
+    build: .
+    env_file: .env
+    depends_on:
+      init: {condition: service_completed_successfully}
+    volumes:
+      - demo-images:/app/media
+    expose: ['8000']
+  web:
+    build: ../web
+    ports: ['127.0.0.1:8080:80']
+    depends_on: [was]
+volumes:
+  mysql-data:
+  demo-images:

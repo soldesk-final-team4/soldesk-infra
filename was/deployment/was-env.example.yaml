@@ -1,0 +1,22 @@
+# Merge into existing WAS Deployment, not a complete Kubernetes manifest.
+# Configure Pod Identity or IRSA and mount the RDS CA bundle at DB_SSL_CA.
+# Do not expose DEMO_MODE=true to AWS/EKS.
+env:
+  - name: DEMO_MODE
+    value: "false"
+  - name: AWS_REGION
+    value: ap-northeast-2
+  - name: S3_IMAGE_BUCKET
+    value: YOUR_IMAGE_BUCKET
+  - name: DB_SECRET_ARN
+    value: YOUR_APPLICATION_DB_SECRET_ARN
+  - name: DB_SSL_CA
+    value: /etc/ssl/certs/rds-global-bundle.pem
+  - name: COGNITO_REGION
+    value: ap-northeast-2
+  - name: COGNITO_USER_POOL_ID
+    value: YOUR_USER_POOL_ID
+  - name: COGNITO_CLIENT_ID
+    value: YOUR_APP_CLIENT_ID
+  - name: COGNITO_DOMAIN
+    value: https://YOUR_COGNITO_DOMAIN

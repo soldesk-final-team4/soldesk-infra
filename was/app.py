@@ -1,15 +1,21 @@
 import os
+import json
+import base64
+import uuid
+from flask import Response
+from storage import ImageStore, normalize_image
+from db_config import database_settings
 from datetime import datetime, date, time
 from zoneinfo import ZoneInfo
 from functools import wraps
 from flask import Flask, jsonify, request, g
-from sqlalchemy import (create_engine, String, Integer, ForeignKey, DateTime, Date, Time, CheckConstraint, select, func, update, text)
+from sqlalchemy import (create_engine, String, Integer, ForeignKey, DateTime, Date, Time, CheckConstraint, JSON, select, func, update, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import jwt
 
 app = Flask(__name__)
-app.config['MAX_CONTENT_LENGTH'] = 64 * 1024
+app.config['MAX_CONTENT_LENGTH'] = 24 * 1024 * 1024
 DEMO = os.getenv('DEMO_MODE', 'false').lower() == 'true'
 REGION = os.getenv('COGNITO_REGION', 'ap-northeast-2')
 POOL = os.getenv('COGNITO_USER_POOL_ID', '')
@@ -21,7 +27,9 @@ if not DEMO and not all((POOL, CLIENT, DOMAIN)):
 if not DEMO and not DOMAIN.startswith('https://'):
     raise RuntimeError('COGNITO_DOMAIN must be https://')
 jwks = jwt.PyJWKClient(f'{ISSUER}/.well-known/jwks.json', timeout=5) if not DEMO else None
-engine = create_engine(os.environ['DATABASE_URL'], pool_pre_ping=True)
+db_url, db_args = database_settings(DEMO)
+engine = create_engine(db_url, connect_args=db_args, pool_pre_ping=True, pool_recycle=300)
+image_store = ImageStore(DEMO)
 Session = sessionmaker(bind=engine, expire_on_commit=False)
 KST = ZoneInfo('Asia/Seoul')
 class Base(DeclarativeBase): pass
@@ -42,6 +50,7 @@ class Menu(Base):
     name: Mapped[str] = mapped_column(String(100))
     price: Mapped[int] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(String(300))
+    image_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     restaurant: Mapped[Restaurant] = relationship(back_populates='menus')
     __table_args__ = (CheckConstraint('price >= 0'),)
 class Reservation(Base):
@@ -59,6 +68,20 @@ class Reservation(Base):
     restaurant: Mapped[Restaurant] = relationship()
     menu: Mapped[Menu] = relationship()
     __table_args__ = (CheckConstraint('guests BETWEEN 1 AND 12'), CheckConstraint("status IN ('PENDING','APPROVED','CANCELLED')"))
+
+class RestaurantRequest(Base):
+    __tablename__ = 'restaurant_requests'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_sub: Mapped[str] = mapped_column(String(128), unique=True)
+    submission_key: Mapped[str] = mapped_column(String(32), unique=True)
+    status: Mapped[str] = mapped_column(String(12), default='PENDING', index=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    reason: Mapped[str] = mapped_column(String(500), default='')
+    restaurant_id: Mapped[int | None] = mapped_column(ForeignKey('restaurants.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(KST).replace(tzinfo=None))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    __table_args__ = (CheckConstraint("status IN ('PENDING','APPROVED','REJECTED')"),)
 
 @app.before_request
 def open_db(): g.db = Session()
@@ -83,7 +106,7 @@ def authenticate(*allowed):
             if not auth.startswith('Bearer '): return fail('로그인이 필요합니다.', 401)
             token = auth[7:]
             if DEMO:
-                profiles = {'demo-member': ('demo-member', ['MEMBER']), 'demo-owner': ('demo-owner', ['OWNER']), 'demo-admin': ('demo-admin', ['ADMIN']), 'demo-member2': ('demo-member2', ['MEMBER']), 'demo-owner2': ('demo-owner2', ['OWNER'])}
+                profiles = {'demo-member': ('demo-member', ['MEMBER']), 'demo-owner': ('demo-owner', ['OWNER']), 'demo-admin': ('demo-admin', ['ADMIN']), 'demo-member2': ('demo-member2', ['MEMBER']), 'demo-owner2': ('demo-owner2', ['OWNER']), 'demo-new-owner': ('demo-new-owner', ['OWNER'])}
                 if token not in profiles: return fail('인증 실패', 401)
                 g.sub, g.groups = profiles[token]
             else:
@@ -113,9 +136,9 @@ def body():
     if not isinstance(data, dict): raise ValueError('JSON 요청이 필요합니다.')
     return data
 
-def menu_json(m): return dict(id=m.id, name=m.name, price=m.price, description=m.description)
+def menu_json(m): return dict(id=m.id, name=m.name, price=m.price, description=m.description, image_url=f'/api/images/menu/{m.id}' if m.image_key else None)
 def restaurant_json(r):
-    return dict(id=r.id, name=r.name, region=r.region, category=r.category, description=r.description, address=r.address, menus=[menu_json(m) for m in r.menus], min_price=min((m.price for m in r.menus), default=0))
+    return dict(id=r.id, name=r.name, region=r.region, category=r.category, description=r.description, address=r.address, menus=[menu_json(m) for m in r.menus], image_url=next((f'/api/images/menu/{m.id}' for m in r.menus if m.image_key), None), min_price=min((m.price for m in r.menus), default=0))
 def reservation_json(r):
     return dict(id=r.id, restaurant_id=r.restaurant_id, restaurant=r.restaurant.name, menu=r.menu.name, visit_date=r.visit_date.isoformat(), visit_time=r.visit_time.strftime('%H:%M'), guests=r.guests, unit_price=r.unit_price, total=r.guests*r.unit_price, status=r.status)
 
@@ -190,20 +213,121 @@ def owner_status(rid):
 @app.get('/api/owner/restaurants')
 @authenticate('OWNER')
 def owner_restaurants(): return jsonify([restaurant_json(r) for r in g.db.scalars(select(Restaurant).where(Restaurant.owner_sub==g.sub).order_by(Restaurant.id))])
+def request_json(r, preview=False):
+    payload = r.payload
+    menus = []
+    for i, m in enumerate(payload['menus']):
+        row = {k: m[k] for k in ('name', 'price', 'description')}
+        if preview and m.get('image'):
+            row['preview'] = 'data:image/jpeg;base64,' + m['image']
+        menus.append(row)
+    return dict(id=r.id, status=r.status, reason=r.reason, restaurant_id=r.restaurant_id,
+                submission_key=r.submission_key, created_at=r.created_at.isoformat(), reviewed_at=r.reviewed_at.isoformat() if r.reviewed_at else None,
+                **{k: payload[k] for k in ('name', 'region', 'category', 'description', 'address')}, menus=menus)
+
+@app.get('/api/owner/registration')
+@authenticate('OWNER')
+def owner_registration():
+    r = g.db.scalar(select(RestaurantRequest).where(RestaurantRequest.owner_sub == g.sub))
+    return jsonify(request_json(r) if r else None)
+
 @app.post('/api/owner/restaurants')
 @authenticate('OWNER')
 def register():
+    # Requests are staged in MySQL, not exposed as live restaurants and not uploaded to S3 yet.
+    if g.db.scalar(select(Restaurant.id).where(Restaurant.owner_sub == g.sub).limit(1)):
+        return fail('이미 등록된 식당이 있습니다.', 409)
     try:
-        d=body(); category=string(d,'category',40)
+        existing = g.db.scalar(select(RestaurantRequest).where(RestaurantRequest.owner_sub == g.sub).with_for_update())
+        if existing and existing.status != 'REJECTED':
+            return fail('이미 등록 요청이 있습니다.', 409)
+        d = json.loads(request.form.get('payload', ''))
+        if not isinstance(d, dict): raise ValueError('등록 정보를 확인하세요.')
+        category = string(d, 'category', 40)
         if category not in ['한식','일식','양식','중식','카페']: raise ValueError('음식 종류를 선택하세요.')
-        r=Restaurant(owner_sub=g.sub,name=string(d,'name',100),region=string(d,'region',60),category=category,address=string(d,'address',200),description=string(d,'description',500))
-        menus=d.get('menus')
-        if not isinstance(menus,list) or not 1<=len(menus)<=20: raise ValueError('메뉴를 1~20개 입력하세요.')
-        for m in menus:
-            if not isinstance(m,dict): raise ValueError('메뉴 형식을 확인하세요.')
-            r.menus.append(Menu(name=string(m,'name',100),price=integer(m,'price',0,10000000),description=string(m,'description',300,False)))
-        g.db.add(r); g.db.commit(); return jsonify(restaurant_json(r)),201
+        payload = dict(name=string(d,'name',100), region=string(d,'region',60), category=category,
+                       address=string(d,'address',200), description=string(d,'description',500), menus=[])
+        menus = d.get('menus')
+        if not isinstance(menus, list) or not 1 <= len(menus) <= 10: raise ValueError('메뉴를 1~10개 입력하세요.')
+        for i, m in enumerate(menus):
+            if not isinstance(m, dict): raise ValueError('메뉴 형식을 확인하세요.')
+            file = request.files.get(f'image_{i}')
+            if not file: raise ValueError(f'메뉴 {i+1}의 음식 사진을 등록하세요.')
+            content = normalize_image(file)
+            payload['menus'].append(dict(name=string(m,'name',100), price=integer(m,'price',0,10000000),
+                                         description=string(m,'description',300,False), image=base64.b64encode(content).decode('ascii')))
+        if existing:
+            r = existing
+            r.payload = payload; r.status = 'PENDING'; r.submission_key = uuid.uuid4().hex
+            r.reason = ''; r.reviewed_at = None; r.reviewed_by = None; r.created_at = datetime.now(KST).replace(tzinfo=None)
+        else:
+            r = RestaurantRequest(owner_sub=g.sub, submission_key=uuid.uuid4().hex, payload=payload, status='PENDING')
+            g.db.add(r)
+        g.db.commit()
+        return jsonify(request_json(r)), 201
+    except (ValueError, TypeError) as e:
+        return fail(str(e) if not isinstance(e, json.JSONDecodeError) else '등록 정보 형식을 확인하세요.')
+    except IntegrityError:
+        g.db.rollback(); return fail('이미 등록 요청이 있습니다. 새로고침하세요.',409)
+
+@app.get('/api/admin/registrations')
+@authenticate('ADMIN')
+def admin_registrations():
+    status = request.args.get('status','PENDING')
+    if status not in ('PENDING','APPROVED','REJECTED'): return fail('잘못된 상태입니다.')
+    rows = g.db.scalars(select(RestaurantRequest).where(RestaurantRequest.status==status).order_by(RestaurantRequest.id.desc()).limit(100))
+    return jsonify([request_json(r) for r in rows])
+
+@app.get('/api/admin/registrations/<int:rid>')
+@authenticate('ADMIN')
+def admin_registration(rid):
+    r = g.db.get(RestaurantRequest, rid)
+    return jsonify(request_json(r, preview=True)) if r else fail('신청을 찾을 수 없습니다.',404)
+
+@app.post('/api/admin/registrations/<int:rid>/status')
+@authenticate('ADMIN')
+def review_registration(rid):
+    try:
+        d=body(); target=d.get('status')
+        if target not in ('APPROVED','REJECTED'): raise ValueError('승인 또는 반려를 선택하세요.')
+        reason=string(d,'reason',500,target=='REJECTED')
     except ValueError as e: return fail(str(e))
+    # MySQL row lock serializes concurrent approvals. Deterministic S3 keys allow safe retry.
+    r = g.db.scalar(select(RestaurantRequest).where(RestaurantRequest.id==rid).with_for_update())
+    if not r: return fail('신청을 찾을 수 없습니다.',404)
+    if r.status != 'PENDING': return fail('이미 처리된 신청입니다.',409)
+    if d.get('submission_key') != r.submission_key:
+        return fail('신청 내용이 변경되었습니다. 다시 확인하세요.',409)
+    payload = r.payload
+    if target=='APPROVED':
+        if g.db.scalar(select(Restaurant.id).where(Restaurant.owner_sub==r.owner_sub).limit(1)):
+            return fail('이미 등록된 식당이 있습니다.',409)
+        restaurant = Restaurant(owner_sub=r.owner_sub, **{k:payload[k] for k in ('name','region','category','address','description')})
+        try:
+            for i,m in enumerate(payload['menus']):
+                key=f'approved/{r.submission_key}/{i}.jpg'
+                image_store.put(key, base64.b64decode(m['image'], validate=True))
+                restaurant.menus.append(Menu(name=m['name'],price=m['price'],description=m['description'],image_key=key))
+        except Exception as exc:
+            g.db.rollback(); app.logger.error('Image storage failed: %s',type(exc).__name__)
+            return fail('이미지 저장에 실패했습니다. 신청은 대기 상태입니다. 다시 시도하세요.',503)
+        g.db.add(restaurant); g.db.flush(); r.restaurant_id=restaurant.id
+    # Remove staged image bytes after approval/rejection. Public records exist only after approval.
+    r.payload = {**payload, 'menus':[{k:m[k] for k in ('name','price','description')} for m in payload['menus']]}
+    r.status=target; r.reason=reason; r.reviewed_by=g.sub; r.reviewed_at=datetime.now(KST).replace(tzinfo=None)
+    g.db.commit()
+    return jsonify(request_json(r))
+
+@app.get('/api/images/menu/<int:mid>')
+def menu_image(mid):
+    m=g.db.get(Menu,mid)
+    if not m or not m.image_key: return fail('사진을 찾을 수 없습니다.',404)
+    try:
+        content=image_store.get(m.image_key)
+    except Exception as exc:
+        app.logger.error('Image read failed: %s',type(exc).__name__)
+        return fail('사진을 불러올 수 없습니다.',503)
+    return Response(content, mimetype='image/jpeg', headers={'X-Content-Type-Options':'nosniff'})
 
 @app.cli.command('init-db')
 def init_db():
