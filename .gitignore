@@ -1,37 +1,37 @@
-# Terraform working directories
+# Terraform 초기화 디렉터리
 **/.terraform/*
 
-# Terraform state
+# Terraform State 파일
 *.tfstate
 *.tfstate.*
+.terraform.tfstate.lock.info
+*.tflock
 
-# Terraform plan files
-*.tfplan
-
-# Crash logs
-crash.log
-crash.*.log
-
-# Variable files
+# Terraform 변수 파일
 *.tfvars
 *.tfvars.json
 
-# Local override files
+# Terraform Plan 파일
+tfplan
+*.tfplan
+*.tfplan.*
+
+# Terraform 오류 로그
+crash.log
+crash.*.log
+
+# Terraform 로컬 Override 파일
 override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
 
-# Environment and credentials
+# 환경변수 및 인증정보
 .env
 .env.*
-.aws/
-.azure/
-credentials
+!.env.example
 *.pem
 *.key
 
-# OS generated files
-.DS_Store
-Thumbs.db
-*:Zone.Identifier
+# Provider Lock 파일은 GitHub에 등록
+!**/.terraform.lock.hcl
