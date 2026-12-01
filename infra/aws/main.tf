@@ -66,7 +66,7 @@ module "bastion" {
   subnet_id = module.network.public_subnet_ids["a"]
 
   security_group_ids = [
-    module.network.bastion_sg_id
+    module.network.security_group_ids["bastion"]
   ]
 
   # Public IPv4
