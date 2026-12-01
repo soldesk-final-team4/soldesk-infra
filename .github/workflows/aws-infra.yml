@@ -111,6 +111,7 @@ jobs:
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_bastion_allowed_cidrs: ${{ vars.BASTION_ALLOWED_CIDRS }}
 
     permissions:
       contents: read
