@@ -216,10 +216,16 @@ variable "bastion_allowed_cidrs" {
   }
 }
 
+#variable "db_port" {
+#  description = "RDS(PostgreSQL) 포트"
+#  type        = number
+#  default     = 5432
+#}
+
 variable "db_port" {
-  description = "RDS(PostgreSQL) 포트"
+  description = "RDS(MySQL) 포트"
   type        = number
-  default     = 5432
+  default     = 3306
 }
 
 variable "rds_additional_allowed_cidrs" {
