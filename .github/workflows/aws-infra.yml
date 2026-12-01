@@ -40,6 +40,7 @@ on:
           - module.eks
           - module.rds
           - module.ecr
+          - module.ec2
 
       confirm_destroy:
         description: "Confirm ALL managed AWS resources deletion"
