@@ -40,6 +40,45 @@ module "network" {
   egress_all_cidr              = var.egress_all_cidr
 }
 
+
+
+# =====================================
+# ECR(Elastic Container Registry)
+# =====================================
 module "ecr" {
   source = "./modules/ecr"
+}
+
+
+
+# =====================================
+# Bastion EC2
+# =====================================
+module "bastion" {
+  source = "./modules/bastion"
+
+  # EC2 기본 설정
+  instance_name = "SOL-bastion-EC2"
+  instance_type = var.bastion_instance_type
+  key_name      = var.bastion_key_name
+
+  # Network Module 연동
+  subnet_id = module.network.public_subnet_ids["a"]
+
+  security_group_ids = [
+    module.network.bastion_sg_id
+  ]
+
+  # Public IPv4
+  associate_public_ip_address = true
+
+  # EBS
+  root_volume_type = "gp3"
+  root_volume_size = 8
+
+  # 공통 태그
+  tags = {
+    Project = "SOL-Dining"
+    Role    = "Bastion"
+  }
 }

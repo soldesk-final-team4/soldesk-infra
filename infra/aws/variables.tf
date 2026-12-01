@@ -239,3 +239,21 @@ variable "egress_all_cidr" {
   type        = string
   default     = "0.0.0.0/0"
 }
+
+
+
+
+#------------------------------------------------------------------------------
+# Bastion
+#------------------------------------------------------------------------------
+variable "bastion_instance_type" {
+  description = "Bastion EC2 인스턴스 유형"
+  type        = string
+  default     = "t3.micro"
+}
+
+variable "bastion_key_name" {
+  description = "Bastion EC2에 적용할 기존 Key Pair 이름"
+  type        = string
+  default     = "new_key"
+}
