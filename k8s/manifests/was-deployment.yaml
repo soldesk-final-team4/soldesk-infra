@@ -12,8 +12,24 @@ spec:
       labels:
         app: soldesk-was
     spec:
+      serviceAccountName: soldesk-was
       containers:
         - name: was
           image: soldesk-was
           ports:
             - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: soldesk-was-config
+          readinessProbe:
+            httpGet:
+              path: /api/ready # DB 연결(SELECT 1)까지 확인
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health # 프로세스만 확인
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
