@@ -39,3 +39,15 @@ override.tf.json
 
 # Cognito Lambda 자동 생성 ZIP
 infra/aws/modules/cognito/post_confirmation.zip
+
+
+# AWS local application test
+was/.env.aws-local
+was/.local/
+
+# SSH private keys
+*.pem
+*.ppk
+
+# AWS credentials
+.aws/
