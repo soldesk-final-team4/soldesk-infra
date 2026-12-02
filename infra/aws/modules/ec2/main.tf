@@ -53,41 +53,31 @@ resource "aws_instance" "this" {
     Name = "${var.bastion_instance_name}-RootVolume"
   })
 
+  #----------------------------------------------------------------------------
+  # Bastion 초기 환경 구성 (Amazon Linux 2023)
+  #----------------------------------------------------------------------------
+
+  user_data_replace_on_change = true
+
   user_data = <<-EOF
-  #!/bin/bash
-  set -e
+    #!/bin/bash
+    set -euo pipefail
 
-  export DEBIAN_FRONTEND=noninteractive
+    echo "===== Bastion Initialization Start ====="
 
-  apt-get update
+    # MySQL Client 및 필수 패키지 설치
+    dnf install -y mariadb105 jq unzip ca-certificates
 
-  apt-get install -y \
-    mysql-client \
-    jq \
-    curl \
-    unzip \
-    ca-certificates
+    # SSM Agent 활성화
+    systemctl enable --now amazon-ssm-agent
 
-  if ! command -v aws >/dev/null 2>&1; then
-    case "$(uname -m)" in
-      x86_64) ARCH=x86_64 ;;
-      aarch64) ARCH=aarch64 ;;
-      *) exit 1 ;;
-    esac
+    # 설치 결과 확인
+    aws --version
+    mysql --version
+    jq --version
+    curl --version
 
-    curl -fsSL \
-      "https://awscli.amazonaws.com/awscli-exe-linux-$ARCH.zip" \
-      -o /tmp/awscliv2.zip
-
-    unzip -q /tmp/awscliv2.zip -d /tmp
-    /tmp/aws/install
-  fi
-
-  if ! snap list amazon-ssm-agent >/dev/null 2>&1; then
-    snap install amazon-ssm-agent --classic
-  fi
-
-  snap start amazon-ssm-agent
-EOF
+    echo "===== Bastion Initialization Complete ====="
+  EOF
 
 }
