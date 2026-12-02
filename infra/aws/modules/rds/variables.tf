@@ -85,5 +85,5 @@ variable "deletion_protection" {
 variable "skip_final_snapshot" {
   description = "RDS 삭제 시 최종 스냅샷 생성 생략 여부"
   type        = bool
-  default     = false
+  default     = true
 }
