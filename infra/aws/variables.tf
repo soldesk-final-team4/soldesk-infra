@@ -257,3 +257,20 @@ variable "bastion_key_name" {
   type        = string
   default     = "new_key"
 }
+
+
+
+#------------------------------------------------------------------------------
+# Cognito Callback URL
+#  * 향후 Route 53과 ACM을 구축하면 다음처럼 실제 서비스 URL을 추가
+#------------------------------------------------------------------------------
+
+variable "cognito_callback_urls" {
+  description = "Cognito Callback and Logout URLs"
+  type        = list(string)
+
+  default = [
+    "http://localhost:8080/"
+    #    "https://YOUR_SERVICE_DOMAIN/"
+  ]
+}

@@ -120,10 +120,33 @@ module "rds" {
 
 
 
+#------------------------------------------------------------------------------
+# IAM Module
+#------------------------------------------------------------------------------
+
 module "iam" {
   source = "./modules/iam"
 
-  # 신규 Bastion 관련 설정
+  # Bastion 관련 설정
   bastion_rds_secret_arn = module.rds.db_secret_arn
+
+  # Cognito Lambda 관련 설정
+  cognito_user_pool_arn = module.cognito.user_pool_arn
 }
 
+
+#------------------------------------------------------------------------------
+# Cognito Module
+#------------------------------------------------------------------------------
+
+module "cognito" {
+  source = "./modules/cognito"
+
+  name_prefix    = var.name_prefix
+  aws_region     = var.aws_region
+  aws_account_id = var.aws_account_id
+
+  callback_urls = var.cognito_callback_urls
+
+  lambda_role_arn = module.iam.cognito_lambda_role_arn
+}

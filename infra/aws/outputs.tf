@@ -85,3 +85,33 @@ output "bastion_role_arn" {
 output "bastion_instance_profile_name" {
   value = module.iam.bastion_instance_profile_name
 }
+
+
+
+#------------------------------------------------------------------------------
+# Cognito Outputs
+#------------------------------------------------------------------------------
+
+output "cognito_user_pool_id" {
+  value = module.cognito.user_pool_id
+}
+
+output "cognito_user_pool_arn" {
+  value = module.cognito.user_pool_arn
+}
+
+output "cognito_client_id" {
+  value = module.cognito.client_id
+}
+
+output "cognito_domain" {
+  value = module.cognito.domain_url
+}
+
+output "cognito_lambda_function_name" {
+  value = module.cognito.lambda_function_name
+}
+
+output "cognito_lambda_role_arn" {
+  value = module.iam.cognito_lambda_role_arn
+}

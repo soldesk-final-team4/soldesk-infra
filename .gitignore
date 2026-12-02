@@ -35,3 +35,7 @@ override.tf.json
 
 # Provider Lock 파일은 GitHub에 등록
 !**/.terraform.lock.hcl
+
+
+# Cognito Lambda 자동 생성 ZIP
+infra/aws/modules/cognito/post_confirmation.zip
