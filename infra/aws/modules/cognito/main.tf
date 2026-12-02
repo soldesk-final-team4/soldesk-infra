@@ -78,10 +78,10 @@ resource "aws_cognito_user_pool" "this" {
   }
 
   # 회원 계정 삭제 방지
-  deletion_protection = "ACTIVE"
+  deletion_protection = "INACTIVE"
 
   lifecycle {
-    prevent_destroy = true
+    prevent_destroy = false
   }
 }
 
