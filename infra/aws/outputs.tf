@@ -65,3 +65,23 @@ output "rds_secret_arn" {
 output "rds_subnet_group_name" {
   value = module.rds.db_subnet_group_name
 }
+
+
+#------------------------------------------------------------------------------
+# Bastion Outputs
+#------------------------------------------------------------------------------
+output "bastion_instance_id" {
+  value = module.ec2.bastion_instance_id
+}
+
+output "bastion_role_name" {
+  value = module.iam.bastion_role_name
+}
+
+output "bastion_role_arn" {
+  value = module.iam.bastion_role_arn
+}
+
+output "bastion_instance_profile_name" {
+  value = module.iam.bastion_instance_profile_name
+}

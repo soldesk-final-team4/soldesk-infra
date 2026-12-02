@@ -58,26 +58,27 @@ module "bastion" {
   source = "./modules/ec2"
 
   # EC2 기본 설정
-  instance_name = "SOL-bastion-EC2"
-  instance_type = var.bastion_instance_type
-  key_name      = var.bastion_key_name
+  bastion_instance_name         = "SOL-bastion-EC2"
+  bastion_instance_type         = var.bastion_instance_type
+  bastion_key_name              = var.bastion_key_name
+  bastion_instance_profile_name = module.iam.bastion_instance_profile_name
 
   # Network Module 연동
-  subnet_id = module.network.public_subnet_ids["a"]
+  bastion_subnet_id = module.network.public_subnet_ids["a"]
 
-  security_group_ids = [
+  bastion_security_group_ids = [
     module.network.security_group_ids["bastion"]
   ]
 
   # Public IPv4
-  associate_public_ip_address = true
+  bastion_associate_public_ip_address = true
 
   # EBS
   root_volume_type = "gp3"
   root_volume_size = 8
 
   # 공통 태그
-  tags = {
+  bastion_tags = {
     Project = "SOL-Dining"
     Role    = "Bastion"
   }
@@ -116,3 +117,13 @@ module "rds" {
   deletion_protection     = false
   skip_final_snapshot     = false
 }
+
+
+
+module "iam" {
+  source = "./modules/iam"
+
+  # 신규 Bastion 관련 설정
+  bastion_rds_secret_arn = module.rds.master_user_secret_arn
+}
+

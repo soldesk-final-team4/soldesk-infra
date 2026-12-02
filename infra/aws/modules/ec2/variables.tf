@@ -5,16 +5,21 @@
 #------------------------------------------------------------------------------
 # 기본
 #------------------------------------------------------------------------------
-variable "instance_name" {
+variable "bastion_instance_name" {
   description = "Bastion EC2 인스턴스 이름"
   type        = string
   default     = "SOL-bastion-EC2"
 }
 
-variable "tags" {
+variable "bastion_tags" {
   description = "Bastion 리소스에 적용할 공통 태그"
   type        = map(string)
   default     = {}
+}
+
+variable "bastion_instance_profile_name" {
+  description = "Bastion EC2 IAM Instance Profile Name"
+  type        = string
 }
 
 #------------------------------------------------------------------------------
@@ -26,13 +31,13 @@ variable "ami_ssm_parameter" {
   default     = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
 
-variable "instance_type" {
+variable "bastion_instance_type" {
   description = "Bastion EC2 인스턴스 유형"
   type        = string
   default     = "t3.micro"
 }
 
-variable "key_name" {
+variable "bastion_key_name" {
   description = "기존 EC2 Key Pair 이름"
   type        = string
 }
@@ -40,17 +45,17 @@ variable "key_name" {
 #------------------------------------------------------------------------------
 # 네트워크
 #------------------------------------------------------------------------------
-variable "subnet_id" {
+variable "bastion_subnet_id" {
   description = "Bastion EC2가 위치할 Public Subnet ID"
   type        = string
 }
 
-variable "security_group_ids" {
+variable "bastion_security_group_ids" {
   description = "Bastion EC2에 적용할 Security Group ID 목록"
   type        = list(string)
 }
 
-variable "associate_public_ip_address" {
+variable "bastion_associate_public_ip_address" {
   description = "Public IPv4 자동 할당 여부"
   type        = bool
   default     = true
