@@ -4,7 +4,7 @@
 variable "identifier" {
   description = "RDS 인스턴스 식별자"
   type        = string
-  default     = "soldesk-mysql"
+  default     = "SOL-mysql-DB"
 }
 
 variable "engine_version" {
