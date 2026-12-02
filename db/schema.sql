@@ -3,7 +3,7 @@
 *****************************************/
 USE soldining;
 
-CREATE USER 'soldining_app'@'%'
+CREATE USER IF NOT EXISTS 'soldining_app'@'%'
 IDENTIFIED BY 'YOUR_STRONG_PASSWORD'
 REQUIRE SSL;
 
