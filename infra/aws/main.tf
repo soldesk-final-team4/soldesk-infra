@@ -112,7 +112,7 @@ module "rds" {
   allocated_storage = 20
 
   # 백업 및 삭제 설정
-  backup_retention_period = 7
+  backup_retention_period = 1
   deletion_protection     = false
   skip_final_snapshot     = false
 }

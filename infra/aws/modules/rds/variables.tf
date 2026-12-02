@@ -73,7 +73,7 @@ variable "allocated_storage" {
 variable "backup_retention_period" {
   description = "자동 백업 보존 기간 (일)"
   type        = number
-  default     = 7
+  default     = 1
 }
 
 variable "deletion_protection" {
