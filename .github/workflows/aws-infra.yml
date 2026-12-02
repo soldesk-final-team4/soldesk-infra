@@ -5,14 +5,12 @@ on:
     branches: [main]
     paths:
       - "infra/aws/**"
-      - "db/**"
       - ".github/workflows/aws-infra.yml"
 
   push:
     branches: [main]
     paths:
       - "infra/aws/**"
-      - "db/**"
       - ".github/workflows/aws-infra.yml"
 
   # 수동 실행 옵션
@@ -29,6 +27,7 @@ on:
           - apply
           - destroy-plan
           - destroy
+          - db-init
 
       destroy_target:
         description: "Select destroy target"
@@ -235,7 +234,13 @@ jobs:
         if: >-
           ${{
             success() &&
-            steps.terraform_apply.outcome == 'success'
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              (
+                github.event_name == 'workflow_dispatch' &&
+                inputs.operation == 'db-init'
+              )
+            )
           }}
         working-directory: ${{ github.workspace }}
         run: |
