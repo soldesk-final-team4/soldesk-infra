@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - "infra/aws/**"
+      - "db/**"
       - ".github/workflows/aws-infra.yml"
 
   push:
     branches: [main]
     paths:
       - "infra/aws/**"
+      - "db/**"
       - ".github/workflows/aws-infra.yml"
 
   # 수동 실행 옵션
@@ -171,6 +173,7 @@ jobs:
       # ======================================
 
       - name: Terraform Apply
+        id: terraform_apply
         if: >
           github.event_name == 'push' ||
           inputs.operation == 'apply'
@@ -224,3 +227,16 @@ jobs:
         run: |
           terraform apply -input=false \
             -lock-timeout=5m tfplan-destroy
+
+      # ======================================
+      # DDL 실행
+      # ======================================
+      - name: Initialize MySQL Database
+        if: >-
+          ${{
+            success() &&
+            steps.terraform_apply.outcome == 'success'
+          }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash db/run-ddl.sh
