@@ -1,3 +1,6 @@
+#------------------------------------------------------------------------------
+# network Outputs
+#------------------------------------------------------------------------------
 output "vpc_id" {
   value = module.network.vpc_id
 }
@@ -20,4 +23,45 @@ output "security_group_ids" {
 
 output "nat_public_ips" {
   value = module.network.nat_public_ips
+}
+
+
+
+#------------------------------------------------------------------------------
+# RDS MySQL Outputs
+#------------------------------------------------------------------------------
+output "rds_instance_id" {
+  value = module.rds.db_instance_id
+}
+
+output "rds_endpoint" {
+  value = module.rds.db_endpoint
+}
+
+output "rds_address" {
+  value = module.rds.db_address
+}
+
+output "rds_port" {
+  value = module.rds.db_port
+}
+
+output "rds_db_name" {
+  value = module.rds.db_name
+}
+
+output "rds_username" {
+  value = module.rds.db_username
+}
+
+output "rds_availability_zone" {
+  value = module.rds.db_availability_zone
+}
+
+output "rds_secret_arn" {
+  value = module.rds.db_secret_arn
+}
+
+output "rds_subnet_group_name" {
+  value = module.rds.db_subnet_group_name
 }

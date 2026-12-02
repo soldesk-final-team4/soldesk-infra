@@ -82,3 +82,37 @@ module "bastion" {
     Role    = "Bastion"
   }
 }
+
+
+
+
+#------------------------------------------------------------------------------
+# RDS MySQL Module
+#------------------------------------------------------------------------------
+module "rds" {
+  source = "./modules/rds"
+
+  # 기본 설정
+  identifier     = "soldesk-mysql"
+  engine_version = "8.4"
+  instance_class = "db.t4g.micro"
+
+  db_name     = "soldining"
+  db_username = "admin"
+
+  # 네트워크 설정
+  db_subnet_ids = values(
+    module.network.private_db_subnet_ids
+  )
+
+  availability_zone     = "ap-northeast-2a"
+  rds_security_group_id = module.network.security_group_ids["rds"]
+
+  # 스토리지 설정
+  allocated_storage = 20
+
+  # 백업 및 삭제 설정
+  backup_retention_period = 7
+  deletion_protection     = false
+  skip_final_snapshot     = false
+}
