@@ -1,4 +1,23 @@
 /****************************************
+*******   soldining_app 계정 생성   *******
+*****************************************/
+USE soldining;
+
+CREATE USER 'soldining_app'@'%'
+IDENTIFIED BY 'YOUR_STRONG_PASSWORD'
+REQUIRE SSL;
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+ON soldining.*
+TO 'soldining_app'@'%';
+
+SHOW GRANTS FOR 'soldining_app'@'%';
+
+SHOW TABLES;
+
+
+
+/****************************************
 **********   Database 생성   **********
 *****************************************/
 CREATE DATABASE IF NOT EXISTS soldining
