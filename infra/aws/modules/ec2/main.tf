@@ -49,7 +49,7 @@ resource "aws_instance" "this" {
     Name = var.bastion_instance_name
   })
 
-  volume_tags = merge(bastion_var.tags, {
+  volume_tags = merge(var.bastion_tags, {
     Name = "${var.bastion_instance_name}-RootVolume"
   })
 

@@ -52,9 +52,9 @@ module "ecr" {
 
 
 # =====================================
-# Bastion EC2
+# EC2 (Bastion)
 # =====================================
-module "bastion" {
+module "ec2" {
   source = "./modules/ec2"
 
   # EC2 기본 설정
@@ -124,6 +124,6 @@ module "iam" {
   source = "./modules/iam"
 
   # 신규 Bastion 관련 설정
-  bastion_rds_secret_arn = module.rds.master_user_secret_arn
+  bastion_rds_secret_arn = module.rds.db_secret_arn
 }
 
