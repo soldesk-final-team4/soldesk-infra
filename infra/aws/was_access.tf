@@ -32,9 +32,10 @@ module "was_access" {
   count  = var.enable_was_access ? 1 : 0
   source = "./modules/was_access"
 
-  name_prefix       = var.name_prefix
-  eks_cluster_name  = var.eks_cluster_name
-  image_bucket_name = var.image_bucket_name
+  name_prefix      = var.name_prefix
+  eks_cluster_name = var.eks_cluster_name
+  #image_bucket_name = var.image_bucket_name
+  image_bucket_name = module.s3.bucket_name
   db_secret_arn     = var.db_secret_arn
 }
 

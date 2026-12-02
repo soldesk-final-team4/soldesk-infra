@@ -150,3 +150,26 @@ module "cognito" {
 
   lambda_role_arn = module.iam.cognito_lambda_role_arn
 }
+
+
+
+#------------------------------------------------------------------------------
+# S3 Module
+#------------------------------------------------------------------------------
+
+module "s3" {
+  source = "./modules/s3"
+
+  # S3 Bucket 기본 설정
+  bucket_name = "soldesk-food-images-${var.aws_account_id}"
+
+  # 삭제 및 데이터 보호 설정
+  force_destroy     = false
+  enable_versioning = true
+
+  # 추가 태그
+  tags = {
+    Project = "SOL-Dining"
+    Role    = "FoodImageStorage"
+  }
+}
