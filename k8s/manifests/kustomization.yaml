@@ -10,8 +10,8 @@ resources:
 images:
   - name: soldesk-web
     newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/soldesk-web
-    newTag: 4e11ea72dfa6f3c4e06fc89cd03f6a0ab9eaabc1
+    newTag: fd769e54793a8944cb628b5d2fd2e98fe9f02cde
 
   - name: soldesk-was
     newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/soldesk-was
-    newTag: 4e11ea72dfa6f3c4e06fc89cd03f6a0ab9eaabc1
+    newTag: fd769e54793a8944cb628b5d2fd2e98fe9f02cde
