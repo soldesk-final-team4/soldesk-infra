@@ -156,3 +156,8 @@ output "mysql_replica_private_ip" {
 output "mysql_replica_security_group_id" {
   value = one(module.mysql_replica[*].security_group_id)
 }
+
+output "mysql_replica_admin_secret_arn" {
+  description = "ARN only; administrator password is never a Terraform output"
+  value       = one(module.mysql_replica[*].admin_secret_arn)
+}

@@ -9,3 +9,7 @@ output "private_ip" {
 output "security_group_id" {
   value = aws_security_group.this.id
 }
+
+output "admin_secret_arn" {
+  value = aws_secretsmanager_secret.admin.arn
+}

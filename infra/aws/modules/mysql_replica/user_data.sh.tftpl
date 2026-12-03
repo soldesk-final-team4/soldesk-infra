@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 # Existing NAT gateway is used by DB-c only.
-dnf install -y docker openssl ca-certificates
+dnf install -y docker openssl ca-certificates awscli-2 python3
 systemctl enable --now docker
 
 # t3.micro has 1 GiB RAM; swap is a safety buffer, not extra DB capacity.
@@ -19,11 +19,13 @@ install -d -m 0755 /opt/sol-mysql /opt/sol-mysql/tls
 install -d -m 0700 /opt/sol-mysql/secrets
 cd /opt/sol-mysql
 
-# Generated locally; do not output password to logs or GitHub Actions.
-if [ ! -s secrets/root-password ]; then
-  openssl rand -hex 32 > secrets/root-password
-fi
-printf '[client]\nuser=root\npassword=%s\n' "$(cat secrets/root-password)" > secrets/client.cnf
+# Initialize/read only the replica-specific Secret via the instance role.
+cat > /opt/sol-mysql/manage_admin_secret.py <<'PYTHON_SCRIPT'
+${admin_secret_script}
+PYTHON_SCRIPT
+chmod 700 /opt/sol-mysql/manage_admin_secret.py
+python3 /opt/sol-mysql/manage_admin_secret.py \
+  --secret-arn '${admin_secret_arn}' --mode bootstrap
 
 # Use the replica's own TLS CA and server certificate for future WAS failover.
 PRIVATE_IP=$(ip -4 route get 169.254.169.254 | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')

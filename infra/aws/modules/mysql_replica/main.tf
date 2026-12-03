@@ -69,6 +69,7 @@ resource "aws_instance" "this" {
   vpc_security_group_ids      = [aws_security_group.this.id]
   key_name                    = var.key_name
   associate_public_ip_address = false
+  iam_instance_profile        = aws_iam_instance_profile.secrets.name
 
   root_block_device {
     volume_type           = "gp3"
@@ -89,7 +90,9 @@ resource "aws_instance" "this" {
 
   # No passwords in Terraform state or user_data.
   user_data = templatefile("${path.module}/user_data.sh.tftpl", {
-    mysql_image = var.mysql_image
+    mysql_image         = var.mysql_image
+    admin_secret_arn    = aws_secretsmanager_secret.admin.arn
+    admin_secret_script = file("${path.module}/manage_admin_secret.py")
   })
   user_data_replace_on_change = false
 
@@ -109,6 +112,7 @@ resource "aws_instance" "this" {
   }
 
   depends_on = [
+    aws_iam_role_policy.secrets,
     aws_vpc_security_group_egress_rule.package_download,
     aws_vpc_security_group_egress_rule.to_rds,
     aws_vpc_security_group_ingress_rule.rds_from_replica
