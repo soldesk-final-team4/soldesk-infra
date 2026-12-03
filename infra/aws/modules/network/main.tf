@@ -167,7 +167,7 @@ resource "aws_route_table_association" "private_app" {
   route_table_id = aws_route_table.private_app[each.key].id
 }
 
-# Private DB (모든 DB Subnet 공유, 외부 경로 없음)
+# Private DB (기본 격리, replica 활성 시 c만 전용 NAT 경로 사용)
 resource "aws_route_table" "private_db" {
   vpc_id = aws_vpc.this.id
 
@@ -178,7 +178,26 @@ resource "aws_route_table_association" "private_db" {
   for_each = aws_subnet.private_db
 
   subnet_id      = each.value.id
-  route_table_id = aws_route_table.private_db.id
+  route_table_id = var.enable_mysql_replica && each.key == "c" ? aws_route_table.private_db_replica[0].id : aws_route_table.private_db.id
+
+  depends_on = [aws_route.private_db_replica_default]
+}
+
+# AZ-c EC2 MySQL replica (training / manual failover)
+resource "aws_route_table" "private_db_replica" {
+  count  = var.enable_mysql_replica ? 1 : 0
+  vpc_id = aws_vpc.this.id
+
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-${local.names.private_db_rt}-c"
+  })
+}
+
+resource "aws_route" "private_db_replica_default" {
+  count                  = var.enable_mysql_replica ? 1 : 0
+  route_table_id         = aws_route_table.private_db_replica[0].id
+  destination_cidr_block = var.default_route_cidr
+  nat_gateway_id         = aws_nat_gateway.this[contains(local.nat_keys, "c") ? "c" : var.nat_primary_az_key].id
 }
 
 #------------------------------------------------------------------------------

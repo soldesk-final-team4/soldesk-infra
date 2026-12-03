@@ -1,0 +1,100 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+# Existing NAT gateway is used by DB-c only.
+dnf install -y docker openssl ca-certificates
+systemctl enable --now docker
+
+# t3.micro has 1 GiB RAM; swap is a safety buffer, not extra DB capacity.
+if [ ! -f /swapfile ]; then
+  dd if=/dev/zero of=/swapfile bs=1M count=1024 status=none
+  chmod 600 /swapfile
+  mkswap /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+swapon /swapfile || swapon --show | grep -q /swapfile
+
+install -d -m 0755 /opt/sol-mysql /opt/sol-mysql/tls
+install -d -m 0700 /opt/sol-mysql/secrets
+cd /opt/sol-mysql
+
+# Generated locally; do not output password to logs or GitHub Actions.
+if [ ! -s secrets/root-password ]; then
+  openssl rand -hex 32 > secrets/root-password
+fi
+printf '[client]\nuser=root\npassword=%s\n' "$(cat secrets/root-password)" > secrets/client.cnf
+
+# Use the replica's own TLS CA and server certificate for future WAS failover.
+PRIVATE_IP=$(ip -4 route get 169.254.169.254 | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
+test -n "$PRIVATE_IP"
+if [ ! -s tls/server-cert.pem ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+    -subj '/CN=SOL MySQL Replica CA' \
+    -addext 'basicConstraints=critical,CA:TRUE' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -keyout secrets/ca-key.pem -out tls/ca.pem
+  openssl req -newkey rsa:2048 -nodes \
+    -subj "/CN=$PRIVATE_IP" -keyout tls/server-key.pem -out secrets/server.csr
+  printf 'subjectAltName=IP:%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$PRIVATE_IP" > secrets/server.ext
+  openssl x509 -req -in secrets/server.csr -CA tls/ca.pem -CAkey secrets/ca-key.pem \
+    -CAcreateserial -days 365 -extfile secrets/server.ext -out tls/server-cert.pem
+fi
+curl -fsSL --retry 5 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem \
+  -o tls/rds-global-bundle.pem
+chmod 644 tls/ca.pem tls/server-cert.pem tls/rds-global-bundle.pem
+
+docker pull '${mysql_image}'
+MYSQL_UID=$(docker run --rm --entrypoint id '${mysql_image}' -u mysql)
+MYSQL_GID=$(docker run --rm --entrypoint id '${mysql_image}' -g mysql)
+chown "$MYSQL_UID:$MYSQL_GID" tls/server-key.pem
+chmod 600 tls/server-key.pem
+
+cat > replica.cnf <<'MYSQLCONF'
+[mysqld]
+server-id=2002
+bind-address=0.0.0.0
+port=3306
+mysqlx=OFF
+log-bin=mysql-bin
+relay-log=relay-bin
+relay-log-recovery=ON
+binlog-format=ROW
+binlog-expire-logs-seconds=86400
+replicate-do-db=soldining
+replicate-wild-do-table=soldining.%
+gtid-mode=OFF_PERMISSIVE
+innodb-buffer-pool-size=128M
+max-connections=30
+require-secure-transport=ON
+ssl-ca=/etc/sol-tls/ca.pem
+ssl-cert=/etc/sol-tls/server-cert.pem
+ssl-key=/etc/sol-tls/server-key.pem
+MYSQLCONF
+chmod 644 replica.cnf
+
+if ! docker container inspect sol-mysql-replica >/dev/null 2>&1; then
+  docker run -d --name sol-mysql-replica --restart unless-stopped \
+    --network host \
+    -v sol-mysql-replica-data:/var/lib/mysql \
+    -v /opt/sol-mysql/replica.cnf:/etc/mysql/conf.d/replica.cnf:ro \
+    -v /opt/sol-mysql/tls:/etc/sol-tls:ro \
+    -v /opt/sol-mysql/secrets/root-password:/run/secrets/mysql-root-password:ro \
+    -v /opt/sol-mysql/secrets/client.cnf:/run/secrets/mysql-client.cnf:ro \
+    -e MYSQL_ROOT_PASSWORD_FILE=/run/secrets/mysql-root-password \
+    '${mysql_image}'
+fi
+
+# Initial database initialization happens before enabling read-only mode.
+for i in $(seq 1 120); do
+  if ss -ltn | grep -q ':3306 ' && docker exec sol-mysql-replica mysql \
+    --defaults-extra-file=/run/secrets/mysql-client.cnf -N -e 'SELECT 1;' >/dev/null 2>&1; then
+    docker exec sol-mysql-replica mysql --defaults-extra-file=/run/secrets/mysql-client.cnf \
+      -e 'SET PERSIST read_only=ON; SET PERSIST super_read_only=ON;'
+    touch /opt/sol-mysql/bootstrap-complete
+    exit 0
+  fi
+  sleep 5
+done
+echo 'MySQL failed to become ready; inspect docker logs and cloud-init-output.log' >&2
+exit 1

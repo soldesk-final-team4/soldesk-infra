@@ -173,3 +173,32 @@ module "s3" {
     Role    = "FoodImageStorage"
   }
 }
+
+
+
+#------------------------------------------------------------------------------
+# AZ-c EC2 MySQL replica (training / manual failover)
+#  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 
+#  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
+#------------------------------------------------------------------------------
+
+module "mysql_replica" {
+  count  = var.enable_mysql_replica ? 1 : 0
+  source = "./modules/mysql_replica"
+
+  name_prefix      = var.name_prefix
+  vpc_id           = module.network.vpc_id
+  subnet_id        = module.network.private_db_subnet_ids["c"]
+  bastion_sg_id    = module.network.security_group_ids["bastion"]
+  eks_node_sg_id   = module.network.security_group_ids["eks_node"]
+  rds_sg_id        = module.network.security_group_ids["rds"]
+  key_name         = var.bastion_key_name
+  instance_type    = var.mysql_replica_instance_type
+  root_volume_size = 20
+  db_port          = var.db_port
+  ssh_port         = var.bastion_ssh_port
+  mysql_image      = "mysql:8.4"
+
+  # user_data requires completed NAT routing before instance launch.
+  depends_on = [module.network]
+}

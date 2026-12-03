@@ -136,3 +136,23 @@ output "s3_food_images_regional_domain_name" {
   description = "음식 이미지 S3 Regional Domain Name"
   value       = module.s3.bucket_regional_domain_name
 }
+
+
+
+#------------------------------------------------------------------------------
+# AZ-c EC2 MySQL replica (training / manual failover)
+#  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 
+#  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
+#------------------------------------------------------------------------------
+
+output "mysql_replica_instance_id" {
+  value = one(module.mysql_replica[*].instance_id)
+}
+
+output "mysql_replica_private_ip" {
+  value = one(module.mysql_replica[*].private_ip)
+}
+
+output "mysql_replica_security_group_id" {
+  value = one(module.mysql_replica[*].security_group_id)
+}

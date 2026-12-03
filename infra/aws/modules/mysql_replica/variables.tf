@@ -1,0 +1,55 @@
+variable "name_prefix" {
+  type = string
+}
+
+variable "vpc_id" {
+  type = string
+}
+
+variable "subnet_id" {
+  type = string
+}
+
+variable "bastion_sg_id" {
+  type = string
+}
+
+variable "eks_node_sg_id" {
+  type = string
+}
+
+variable "rds_sg_id" {
+  type = string
+}
+
+variable "key_name" {
+  type = string
+}
+
+variable "instance_type" {
+  type = string
+}
+
+variable "root_volume_size" {
+  type = number
+}
+
+variable "db_port" {
+  type = number
+  validation {
+    condition     = var.db_port == 3306
+    error_message = "The MySQL bootstrap is configured for port 3306."
+  }
+}
+
+variable "ssh_port" {
+  type = number
+  validation {
+    condition     = var.ssh_port == 22
+    error_message = "The EC2 SSH server uses port 22."
+  }
+}
+
+variable "mysql_image" {
+  type = string
+}

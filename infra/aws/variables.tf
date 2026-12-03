@@ -274,3 +274,22 @@ variable "cognito_callback_urls" {
     #    "https://YOUR_SERVICE_DOMAIN/"
   ]
 }
+
+
+#------------------------------------------------------------------------------
+# AZ-c EC2 MySQL replica (training / manual failover)
+#  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 
+#  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
+#------------------------------------------------------------------------------
+
+variable "enable_mysql_replica" {
+  description = "Create EC2 MySQL standby and its DB-c NAT route"
+  type        = bool
+  default     = true
+}
+
+variable "mysql_replica_instance_type" {
+  description = "Amazon Linux 2023 x86_64 instance type"
+  type        = string
+  default     = "t3.micro"
+}
