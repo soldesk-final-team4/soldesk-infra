@@ -163,8 +163,9 @@ module "s3" {
   # S3 Bucket 기본 설정
   bucket_name = "soldesk-food-images-${var.aws_account_id}"
 
-  # 삭제 및 데이터 보호 설정
-  force_destroy     = false
+  # false : 파일이 남아 있으면 삭제 실패, true : 파일 및 객체 버전까지 삭제
+  force_destroy = true
+  # S3 버전관리
   enable_versioning = true
 
   # 추가 태그
