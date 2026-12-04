@@ -24,9 +24,10 @@ module "network" {
   private_db_subnet_tags  = var.private_db_subnet_tags
 
   # NAT / 라우팅
-  nat_gateway_mode   = var.nat_gateway_mode
-  nat_primary_az_key = var.nat_primary_az_key
-  default_route_cidr = var.default_route_cidr
+  nat_gateway_mode     = var.nat_gateway_mode
+  nat_primary_az_key   = var.nat_primary_az_key
+  default_route_cidr   = var.default_route_cidr
+  enable_mysql_replica = var.enable_mysql_replica
 
   # Security Group
   alb_allowed_cidrs            = var.alb_allowed_cidrs
