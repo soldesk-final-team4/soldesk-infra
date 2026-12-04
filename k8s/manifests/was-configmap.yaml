@@ -14,6 +14,7 @@ data:
   # RDS (Secrets Manager)
   DB_SECRET_ARN: <앱용 DB Secret ARN>
   DB_SSL_CA: /etc/ssl/certs/rds-global-bundle.pem
+  DB_NAME: soldining
   # Cognito
   COGNITO_REGION: ap-northeast-2
   COGNITO_USER_POOL_ID: <User Pool ID>

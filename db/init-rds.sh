@@ -17,6 +17,7 @@ echo "========================================"
 : "${DB_PORT:?DB_PORT is required}"
 : "${DB_SECRET_ARN:?DB_SECRET_ARN is required}"
 : "${DDL_B64:?DDL_B64 is required}"
+: "${APP_SECRET_ARN:?APP_SECRET_ARN is required}"
 
 
 #------------------------------------------------------------------------------
@@ -28,7 +29,7 @@ if command -v cloud-init >/dev/null 2>&1; then
     timeout 300 cloud-init status --wait
 fi
 
-for cmd in aws mysql jq curl base64; do
+for cmd in aws mysql jq curl base64 python3; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "ERROR: Required command not found: $cmd"
         exit 1
@@ -131,6 +132,72 @@ echo "Checking database tables..."
     USE soldining;
     SHOW TABLES;
 "
+
+#------------------------------------------------------------------------------
+# 11. RDS WAS 전용 계정 생성 및 검증
+#------------------------------------------------------------------------------
+
+echo "Preparing RDS WAS account..."
+
+prepare_was_secret \
+    "$APP_SECRET_ARN" \
+    "$DB_HOST" \
+    "$DB_PORT"
+
+APP_MYSQL_CMD=(
+    mysql
+    "--defaults-extra-file=$WORK_DIR/was-client.cnf"
+    "--host=$DB_HOST"
+    "--port=$DB_PORT"
+    "--ssl"
+    "--ssl-verify-server-cert"
+    "--ssl-ca=$WORK_DIR/global-bundle.pem"
+    "--default-character-set=utf8mb4"
+    "--connect-timeout=10"
+)
+
+# 기존 Secret으로 로그인 가능하면 비밀번호 변경 생략
+RESET_PASSWORD=1
+
+if CURRENT_ACCOUNT=$(
+    "${APP_MYSQL_CMD[@]}" -N -B \
+        -e "SELECT CURRENT_USER();" 2>/dev/null
+) && [ "$CURRENT_ACCOUNT" = "soldining_app@%" ]; then
+
+    RESET_PASSWORD=0
+
+fi
+
+# 관리자 계정으로 WAS 계정 생성 및 권한 부여
+if ! was_account_sql "$RESET_PASSWORD" |
+    "${MYSQL_CMD[@]}" \
+        > /dev/null \
+        2>"$WORK_DIR/was-account-error.log"; then
+
+    echo "ERROR: RDS WAS account configuration failed." >&2
+    exit 1
+
+fi
+
+# 실제 WAS 계정으로 로그인 검증
+CURRENT_ACCOUNT=$(
+    "${APP_MYSQL_CMD[@]}" -N -B \
+        -e "SELECT CURRENT_USER();"
+)
+
+[ "$CURRENT_ACCOUNT" = "soldining_app@%" ]
+
+"${APP_MYSQL_CMD[@]}" -e "
+    SELECT CURRENT_USER();
+
+    SELECT COUNT(*) FROM soldining.restaurants;
+
+    SHOW SESSION STATUS LIKE 'Ssl_cipher';
+
+    SHOW GRANTS;
+"
+
+echo "Primary WAS account verification SUCCESS"
 
 echo "========================================"
 echo "DDL execution completed successfully."

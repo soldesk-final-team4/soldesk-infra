@@ -16,6 +16,7 @@ umask 077
 : "${REPL_SECRET_ARN:?REPL_SECRET_ARN is required}"
 : "${REPLICA_IP:?REPLICA_IP is required}"
 : "${DB_NAME:?DB_NAME is required}"
+: "${APP_SECRET_ARN:?APP_SECRET_ARN is required}"
 
 CONTAINER="sol-mysql-replica"
 BOOTSTRAP="/opt/sol-mysql/bootstrap-complete"
@@ -361,6 +362,126 @@ verify_replication() {
 }
 
 #------------------------------------------------------------------------------
+# 6-1. EC2 MySQL WAS 전용 계정 생성 및 검증
+#------------------------------------------------------------------------------
+
+configure_replica_was() {
+
+    echo "Preparing replica WAS account..."
+
+    # EC2 자체 CA 인증서 존재 확인
+    [ -s /opt/sol-mysql/tls/ca.pem ] ||
+        fail "Replica CA certificate not found."
+
+    # Secret에 현재 EC2 IP와 CA 인증서 저장
+    prepare_was_secret \
+        "$APP_SECRET_ARN" \
+        "$REPLICA_IP" \
+        "$RDS_PORT" \
+        "/opt/sol-mysql/tls/ca.pem"
+
+    docker cp \
+        "$WORK_DIR/was-client.cnf" \
+        "$CONTAINER:$CONTAINER_TMP/was-client.cnf"
+
+    docker exec "$CONTAINER" \
+        chmod 600 "$CONTAINER_TMP/was-client.cnf"
+
+    # 실제 TCP + TLS 접속 옵션
+    local APP_CMD=(
+        docker exec "$CONTAINER"
+        mysql
+        "--defaults-extra-file=$CONTAINER_TMP/was-client.cnf"
+        "--host=$REPLICA_IP"
+        "--port=$RDS_PORT"
+        "--protocol=TCP"
+        "--ssl-mode=VERIFY_IDENTITY"
+        "--ssl-ca=/etc/sol-tls/ca.pem"
+        "--connect-timeout=10"
+    )
+
+    local RESET_PASSWORD=1
+    local CURRENT_ACCOUNT
+
+    # 기존 계정으로 접속되면 패스워드 변경 생략
+    if CURRENT_ACCOUNT=$(
+        "${APP_CMD[@]}" -N -B \
+            -e "SELECT CURRENT_USER();" 2>/dev/null
+    ) && [ "$CURRENT_ACCOUNT" = "soldining_app@%" ]; then
+
+        RESET_PASSWORD=0
+
+    fi
+
+    # Standby 상태가 맞는지 다시 확인
+    [ "$(replica_mysql -N -e 'SELECT @@read_only;')" = "1" ] ||
+        fail "Replica is writable. Account initialization refused."
+
+    [ "$(replica_mysql -N -e 'SELECT @@super_read_only;')" = "1" ] ||
+        fail "Replica super_read_only is disabled."
+
+    # 기존 cleanup 함수에서 실패 시 Read Only를 복구하도록 설정
+    WRITABLE=1
+
+    # 관리자 계정 작업을 위해 super_read_only만 해제
+    replica_mysql -e "
+        SET GLOBAL super_read_only=OFF;
+    "
+
+    # 일반 WAS 계정의 쓰기는 계속 차단
+    [ "$(replica_mysql -N -e 'SELECT @@read_only;')" = "1" ] ||
+        fail "Replica read_only must remain enabled."
+
+    # 계정 관리 작업은 로컬 Binary Log에 남기지 않음
+    if ! {
+        printf 'SET SESSION sql_log_bin=0;\n'
+        was_account_sql "$RESET_PASSWORD"
+    } | replica_mysql \
+        > /dev/null \
+        2>"$WORK_DIR/replica-was-error.log"; then
+
+        fail "Replica WAS account configuration failed."
+
+    fi
+
+    # Read Only 상태 복구
+    replica_mysql -e "
+        SET GLOBAL read_only=ON;
+        SET GLOBAL super_read_only=ON;
+    "
+
+    [ "$(replica_mysql -N -e 'SELECT @@read_only;')" = "1" ] ||
+        fail "Replica read_only restoration failed."
+
+    [ "$(replica_mysql -N -e 'SELECT @@super_read_only;')" = "1" ] ||
+        fail "Replica super_read_only restoration failed."
+
+    WRITABLE=0
+
+    # WAS 계정 실제 로그인 검증
+    CURRENT_ACCOUNT=$(
+        "${APP_CMD[@]}" -N -B \
+            -e "SELECT CURRENT_USER();"
+    )
+
+    [ "$CURRENT_ACCOUNT" = "soldining_app@%" ] ||
+        fail "Unexpected replica WAS account."
+
+    "${APP_CMD[@]}" -e "
+        SELECT CURRENT_USER();
+
+        SELECT COUNT(*) FROM soldining.restaurants;
+
+        SHOW SESSION STATUS LIKE 'Ssl_cipher';
+
+        SHOW GRANTS;
+    "
+
+    echo "Replica WAS account verification SUCCESS"
+
+}
+
+#------------------------------------------------------------------------------
 # 7. 기존 복제 여부 확인 (중복 초기화 방지)
 #------------------------------------------------------------------------------
 
@@ -383,6 +504,8 @@ if [ -n "$STATUS" ]; then
     "
 
     verify_replication
+
+    configure_replica_was
 
     exit 0
 
@@ -697,3 +820,5 @@ unset REPL_PASSWORD
 #------------------------------------------------------------------------------
 
 verify_replication
+
+configure_replica_was

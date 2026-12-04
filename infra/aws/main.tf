@@ -131,6 +131,9 @@ module "iam" {
   # Bastion 관련 설정
   bastion_rds_secret_arn = module.rds.db_secret_arn
 
+  # 신규 추가
+  bastion_rds_app_secret_arn = aws_secretsmanager_secret.primary_app.arn
+
   # Cognito Lambda 관련 설정
   cognito_user_pool_arn = module.cognito.user_pool_arn
 }

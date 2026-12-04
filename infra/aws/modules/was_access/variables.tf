@@ -36,13 +36,13 @@ variable "image_bucket_name" {
   }
 }
 
-variable "db_secret_arn" {
-  description = "앱용 DB 접속 Secret ARN (RDS 자동 생성 마스터 Secret이 아님)"
-  type        = string
+variable "db_secret_arns" {
+  description = "WAS가 접근할 수 있는 Application DB Secret ARN 목록"
+  type        = list(string)
 
   validation {
-    condition     = length(var.db_secret_arn) > 0
-    error_message = "db_secret_arn이 비어 있습니다."
+    condition     = length(var.db_secret_arns) > 0
+    error_message = "db_secret_arns가 비어 있습니다."
   }
 }
 

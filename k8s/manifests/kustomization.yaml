@@ -6,6 +6,8 @@ resources:
   - web-service.yaml
   - was-deployment.yaml
   - was-service.yaml
+  - was-configmap.yaml
+  - was-serviceaccount.yaml
 
 images:
   - name: soldesk-web

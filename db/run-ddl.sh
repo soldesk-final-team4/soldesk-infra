@@ -18,6 +18,8 @@ DB_SECRET_ARN=$(terraform -chdir=infra/aws output -raw rds_secret_arn)
 
 BASTION_ID=$(terraform -chdir=infra/aws output -raw bastion_instance_id)
 
+APP_SECRET_ARN=$(terraform -chdir=infra/aws output -raw rds_app_secret_arn)
+
 echo "========================================"
 echo "RDS Schema Deployment"
 echo "========================================"
@@ -68,18 +70,50 @@ DDL_B64=$(base64 -w 0 db/schema.sql)
 # 4. Bastion에서 실행할 Shell Script 구성
 #------------------------------------------------------------------------------
 
+#------------------------------------------------------------------------------
+# 4. Bastion에서 실행할 Shell Script 구성
+#------------------------------------------------------------------------------
+
 REMOTE_SCRIPT=$(
-    printf "bash <<'SOL_DDL_SCRIPT'\n"
+    cat <<'REMOTE_HEADER'
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+SCRIPT_FILE=$(mktemp /tmp/sol-ddl.XXXXXX)
+
+trap 'rm -f "$SCRIPT_FILE"' EXIT
+
+cat > "$SCRIPT_FILE" <<'SOL_DDL_SCRIPT'
+REMOTE_HEADER
 
     printf 'AWS_REGION=%q\n' "$AWS_REGION"
     printf 'DB_HOST=%q\n' "$DB_HOST"
     printf 'DB_PORT=%q\n' "$DB_PORT"
     printf 'DB_SECRET_ARN=%q\n' "$DB_SECRET_ARN"
+    printf 'APP_SECRET_ARN=%q\n' "$APP_SECRET_ARN"
     printf 'DDL_B64=%q\n' "$DDL_B64"
 
+    # WAS 계정 공통 함수 전달
+    cat db/was-account-common.sh
+    printf '\n'
+
+    # 기존 RDS 초기화 스크립트 전달
     cat db/init-rds.sh
 
     printf '\nSOL_DDL_SCRIPT\n'
+
+    cat <<'REMOTE_FOOTER'
+
+chmod 700 "$SCRIPT_FILE"
+
+bash -n "$SCRIPT_FILE"
+
+bash "$SCRIPT_FILE" </dev/null
+
+echo "Remote RDS initialization completed."
+
+REMOTE_FOOTER
 )
 
 
@@ -131,7 +165,42 @@ for i in $(seq 1 150); do
         case "$STATUS" in
 
             Success)
-                jq -r '.StandardOutputContent' <<< "$RESULT"
+
+                STDOUT=$(jq -r \
+                    '.StandardOutputContent // ""' <<< "$RESULT")
+
+                STDERR=$(jq -r \
+                    '.StandardErrorContent // ""' <<< "$RESULT")
+
+                RESPONSE_CODE=$(jq -r \
+                    '.ResponseCode' <<< "$RESULT")
+
+                printf '%s\n' "$STDOUT"
+
+                if [ -n "$STDERR" ]; then
+                    printf '%s\n' "$STDERR" >&2
+                fi
+
+                [ "$RESPONSE_CODE" = "0" ] || exit 1
+
+                grep -Fxq "Primary WAS account verification SUCCESS" \
+                    <<< "$STDOUT" || {
+                        echo "ERROR: Primary WAS account verification missing."
+                        exit 1
+                    }
+
+                grep -Fxq "DDL execution completed successfully." \
+                    <<< "$STDOUT" || {
+                        echo "ERROR: DDL verification missing."
+                        exit 1
+                    }
+
+                grep -Fxq "Remote RDS initialization completed." \
+                    <<< "$STDOUT" || {
+                        echo "ERROR: Remote script did not complete."
+                        exit 1
+                    }
+
                 echo "Database initialization completed."
                 exit 0
                 ;;

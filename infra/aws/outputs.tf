@@ -166,3 +166,17 @@ output "mysql_replication_secret_arn" {
   description = "RDS to EC2 replication Secret ARN"
   value       = one(module.mysql_replica[*].replication_secret_arn)
 }
+
+#------------------------------------------------------------------------------
+# WAS Application Secrets
+#------------------------------------------------------------------------------
+
+output "rds_app_secret_arn" {
+  description = "RDS MySQL WAS application Secret ARN"
+  value       = aws_secretsmanager_secret.primary_app.arn
+}
+
+output "mysql_replica_app_secret_arn" {
+  description = "EC2 MySQL WAS application Secret ARN"
+  value       = one(module.mysql_replica[*].app_secret_arn)
+}

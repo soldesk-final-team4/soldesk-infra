@@ -79,3 +79,31 @@ resource "aws_iam_instance_profile" "bastion" {
     Project = "Soldesk"
   }
 }
+
+#------------------------------------------------------------------------------
+# Bastion RDS WAS Application Secret 권한
+#------------------------------------------------------------------------------
+
+resource "aws_iam_role_policy" "bastion_rds_app_secret" {
+  name = "SOL-bastion-rds-app-secret-policy"
+  role = aws_iam_role.bastion.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Sid    = "ManagePrimaryAppCredential"
+        Effect = "Allow"
+
+        Action = [
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:ListSecretVersionIds",
+          "secretsmanager:PutSecretValue"
+        ]
+
+        Resource = var.bastion_rds_app_secret_arn
+      }
+    ]
+  })
+}

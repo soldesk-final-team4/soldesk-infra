@@ -31,6 +31,9 @@ RDS_SECRET_ARN=$(jq -er \
 REPL_SECRET_ARN=$(jq -er \
     '.mysql_replication_secret_arn.value' <<< "$TF_OUTPUT")
 
+APP_SECRET_ARN=$(jq -er \
+    '.mysql_replica_app_secret_arn.value' <<< "$TF_OUTPUT")    
+
 REPLICA_IP=$(jq -er \
     '.mysql_replica_private_ip.value' <<< "$TF_OUTPUT")
 
@@ -100,7 +103,13 @@ REMOTE_HEADER
     printf 'REPL_SECRET_ARN=%q\n' "$REPL_SECRET_ARN"
     printf 'REPLICA_IP=%q\n' "$REPLICA_IP"
     printf 'DB_NAME=%q\n' "$DB_NAME"
+    printf 'APP_SECRET_ARN=%q\n' "$APP_SECRET_ARN"
 
+    # WAS 계정 공통 함수 전달
+    cat db/was-account-common.sh
+    printf '\n'
+
+    # 기존 Replication 스크립트 전달
     cat db/init-replication.sh
 
     printf '\nSOL_REPLICATION_SCRIPT\n'
@@ -215,6 +224,15 @@ for i in $(seq 1 400); do
                     exit 1
 
                 fi
+
+                if ! grep -Fxq \
+                    "Replica WAS account verification SUCCESS" \
+                    <<< "$STDOUT"; then
+
+                    echo "ERROR: Replica WAS account verification missing."
+                    exit 1
+
+                fi                
 
                 echo "MySQL replication completed."
                 exit 0

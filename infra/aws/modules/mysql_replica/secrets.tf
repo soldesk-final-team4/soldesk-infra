@@ -41,7 +41,8 @@ resource "aws_iam_role_policy" "secrets" {
 
         Resource = [
           aws_secretsmanager_secret.admin.arn,
-          aws_secretsmanager_secret.replication.arn
+          aws_secretsmanager_secret.replication.arn,
+          aws_secretsmanager_secret.replica_app.arn
         ]
       },
       {
@@ -85,5 +86,23 @@ resource "aws_secretsmanager_secret" "replication" {
 
   tags = {
     Name = "${var.name_prefix}-MySQL-Replication-Secret"
+  }
+}
+
+
+
+#------------------------------------------------------------------------------
+# EC2 MySQL WAS Application Secret
+# EC2 MySQL WAS 전용 Secret 생성
+#------------------------------------------------------------------------------
+
+resource "aws_secretsmanager_secret" "replica_app" {
+  name_prefix             = "soldesk/mysql/replica-app-"
+  description             = "WAS application credential for EC2 MySQL"
+  recovery_window_in_days = 7
+
+  tags = {
+    Name    = "${var.name_prefix}-MySQL-Replica-App-Secret"
+    Project = "SOL-Dining"
   }
 }

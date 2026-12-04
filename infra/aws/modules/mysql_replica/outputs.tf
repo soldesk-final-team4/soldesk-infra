@@ -18,3 +18,8 @@ output "replication_secret_arn" {
   description = "Replication account Secret ARN"
   value       = aws_secretsmanager_secret.replication.arn
 }
+
+output "app_secret_arn" {
+  description = "EC2 MySQL application Secret ARN"
+  value       = aws_secretsmanager_secret.replica_app.arn
+}

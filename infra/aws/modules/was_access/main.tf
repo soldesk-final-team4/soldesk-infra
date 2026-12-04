@@ -34,10 +34,10 @@ resource "aws_iam_role_policy" "was" {
         Resource = "arn:aws:s3:::${var.image_bucket_name}/approved/*"
       },
       {
-        Sid      = "ApplicationDBSecret"
+        Sid      = "ApplicationDBSecrets"
         Effect   = "Allow"
         Action   = ["secretsmanager:GetSecretValue"]
-        Resource = var.db_secret_arn
+        Resource = var.db_secret_arns
       },
     ]
   })
