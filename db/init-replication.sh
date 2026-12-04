@@ -506,13 +506,14 @@ docker exec "$CONTAINER" mysql \
         SHOW SESSION STATUS LIKE 'Ssl_cipher';
     "
 
+
 #------------------------------------------------------------------------------
-# 11. RDS Full Dump
+# 11. RDS Full Dump (RDS 권한 제한 대응)
 #------------------------------------------------------------------------------
 
 echo "Exporting initial database..."
 
-# 현재 프로젝트의 InnoDB 테이블 기준
+# InnoDB 테이블 여부 확인
 NON_INNODB=$(rds_mysql -N -e "
     SELECT COUNT(*)
     FROM information_schema.tables
@@ -524,51 +525,114 @@ NON_INNODB=$(rds_mysql -N -e "
 [ "$NON_INNODB" = "0" ] ||
     fail "Non-InnoDB tables require another snapshot strategy."
 
-docker exec "$CONTAINER" mysqldump \
-    --defaults-extra-file="$CONTAINER_TMP/rds.cnf" \
-    --host="$RDS_HOST" \
-    --port="$RDS_PORT" \
-    --ssl-mode=VERIFY_IDENTITY \
-    --ssl-ca="$RDS_CA" \
-    --single-transaction \
-    --source-data=2 \
-    --set-gtid-purged=OFF \
-    --no-tablespaces \
-    --skip-add-drop-table \
-    --databases "$DB_NAME" \
-    > "$WORK_DIR/full-dump.sql"
+# Binary Log File / Position 조회 함수
+get_binlog_position() {
 
-[ -s "$WORK_DIR/full-dump.sql" ] ||
-    fail "Dump file is empty."
+    local result
+    local log_file
+    local log_pos
+    local rest
+
+    result=$(rds_mysql -B -N -e \
+        "SHOW BINARY LOG STATUS;") || return 1
+
+    IFS=$'\t' read -r log_file log_pos rest <<< "$result"
+
+    [[ "$log_file" =~ ^[a-zA-Z0-9._-]+$ ]] ||
+        return 1
+
+    [[ "$log_pos" =~ ^[0-9]+$ ]] ||
+        return 1
+
+    printf '%s %s\n' "$log_file" "$log_pos"
+}
+
+# Dump 도중 데이터가 변경되거나 Binary Log가 회전하면 재시도
+MAX_DUMP_ATTEMPTS=5
+DUMP_SUCCESS=false
+
+for ATTEMPT in $(seq 1 "$MAX_DUMP_ATTEMPTS"); do
+
+    echo "========================================"
+    echo "Dump attempt: $ATTEMPT/$MAX_DUMP_ATTEMPTS"
+    echo "========================================"
+
+    # 이전 시도의 Dump 파일 제거
+    rm -f "$WORK_DIR/full-dump.sql"
+
+    # 1. Dump 이전 Binary Log 위치 확인
+    BEFORE_COORDINATES=$(get_binlog_position) ||
+        fail "Unable to read source binary log position."
+
+    echo "Before Dump: $BEFORE_COORDINATES"
+
+    # 2. RDS 데이터 Dump
+    # RDS에서 제한되는 --source-data 옵션은 사용하지 않음
+    docker exec "$CONTAINER" mysqldump \
+        --defaults-extra-file="$CONTAINER_TMP/rds.cnf" \
+        --host="$RDS_HOST" \
+        --port="$RDS_PORT" \
+        --ssl-mode=VERIFY_IDENTITY \
+        --ssl-ca="$RDS_CA" \
+        --single-transaction \
+        --skip-lock-tables \
+        --set-gtid-purged=OFF \
+        --no-tablespaces \
+        --skip-add-drop-table \
+        --databases "$DB_NAME" \
+        > "$WORK_DIR/full-dump.sql"
+
+    [ -s "$WORK_DIR/full-dump.sql" ] ||
+        fail "Dump file is empty."
+
+    # 3. Dump 이후 Binary Log 위치 확인
+    AFTER_COORDINATES=$(get_binlog_position) ||
+        fail "Unable to read source binary log position."
+
+    echo "After Dump : $AFTER_COORDINATES"
+
+    # 4. Dump 전후 Binary Log 위치 일치 여부 검증
+    if [ "$BEFORE_COORDINATES" = "$AFTER_COORDINATES" ]; then
+
+        DUMP_SUCCESS=true
+        echo "Binary log position consistency verified."
+        break
+
+    fi
+
+    echo "WARNING: Binary log position changed during dump."
+    echo "Discarding inconsistent dump."
+
+    rm -f "$WORK_DIR/full-dump.sql"
+
+    if [ "$ATTEMPT" -lt "$MAX_DUMP_ATTEMPTS" ]; then
+        echo "Retrying dump..."
+        sleep 5
+    fi
+
+done
+
+[ "$DUMP_SUCCESS" = "true" ] ||
+    fail "Unable to obtain a consistent dump. Stop application writes and retry."
 
 #------------------------------------------------------------------------------
-# 12. Dump 시점의 Binary Log File / Position 추출
+# 12. Replication 시작 Binary Log File / Position 설정
 #------------------------------------------------------------------------------
 
-COORDINATES=$(python3 - "$WORK_DIR/full-dump.sql" <<'PY'
-import re, sys
+read -r SOURCE_LOG_FILE SOURCE_LOG_POS <<< "$BEFORE_COORDINATES"
 
-with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
-    for line in f:
-        match = re.search(
-            r"^-- CHANGE REPLICATION SOURCE TO\s+"
-            r"SOURCE_LOG_FILE='([a-zA-Z0-9._-]+)',\s*"
-            r"SOURCE_LOG_POS=(\d+)",
-            line
-        )
-        if match:
-            print(match.group(1), match.group(2))
-            break
-    else:
-        raise SystemExit("Binary log coordinates not found")
-PY
-)
+[[ "$SOURCE_LOG_FILE" =~ ^[a-zA-Z0-9._-]+$ ]] ||
+    fail "Invalid source binary log file."
 
-read -r SOURCE_LOG_FILE SOURCE_LOG_POS <<< "$COORDINATES"
+[[ "$SOURCE_LOG_POS" =~ ^[0-9]+$ ]] ||
+    fail "Invalid source binary log position."
 
 echo "Dump completed."
 echo "Source Log File: $SOURCE_LOG_FILE"
 echo "Source Log Position: $SOURCE_LOG_POS"
+
+ls -lh "$WORK_DIR/full-dump.sql"
+
 
 #------------------------------------------------------------------------------
 # 13. EC2 MySQL 초기 데이터 적재
