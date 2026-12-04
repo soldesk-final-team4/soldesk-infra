@@ -79,8 +79,19 @@ fi
 # 3. EC2에서 실행할 Shell Script 생성
 #------------------------------------------------------------------------------
 
+
 REMOTE_SCRIPT=$(
-    printf "bash <<'SOL_REPLICATION_SCRIPT'\n"
+    cat <<'REMOTE_HEADER'
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+SCRIPT_FILE=$(mktemp /tmp/sol-replication.XXXXXX)
+
+trap 'rm -f "$SCRIPT_FILE"' EXIT
+
+cat > "$SCRIPT_FILE" <<'SOL_REPLICATION_SCRIPT'
+REMOTE_HEADER
 
     printf 'AWS_REGION=%q\n' "$AWS_REGION"
     printf 'RDS_HOST=%q\n' "$RDS_HOST"
@@ -93,7 +104,28 @@ REMOTE_SCRIPT=$(
     cat db/init-replication.sh
 
     printf '\nSOL_REPLICATION_SCRIPT\n'
+
+    cat <<'REMOTE_FOOTER'
+
+chmod 700 "$SCRIPT_FILE"
+
+# Shell Script 문법 확인
+bash -n "$SCRIPT_FILE"
+
+# STDIN과 실행 스크립트를 분리하여 실행
+bash "$SCRIPT_FILE" </dev/null
+
+# 복제 완료 파일 검증
+if [ ! -f /opt/sol-mysql/replication-complete ]; then
+    echo "ERROR: Replication completion marker not found." >&2
+    exit 1
+fi
+
+echo "Remote replication script completed successfully."
+
+REMOTE_FOOTER
 )
+
 
 #------------------------------------------------------------------------------
 # 4. SSM Command Parameter 생성
@@ -140,11 +172,54 @@ for i in $(seq 1 400); do
 
         case "$STATUS" in
 
+
             Success)
-                jq -r '.StandardOutputContent' <<< "$RESULT"
+
+                STDOUT=$(jq -r \
+                    '.StandardOutputContent // ""' \
+                    <<< "$RESULT")
+
+                STDERR=$(jq -r \
+                    '.StandardErrorContent // ""' \
+                    <<< "$RESULT")
+
+                RESPONSE_CODE=$(jq -r \
+                    '.ResponseCode' \
+                    <<< "$RESULT")
+
+                printf '%s\n' "$STDOUT"
+
+                if [ -n "$STDERR" ]; then
+                    printf '%s\n' "$STDERR" >&2
+                fi
+
+                if [ "$RESPONSE_CODE" != "0" ]; then
+                    echo "ERROR: SSM response code is not zero."
+                    exit 1
+                fi
+
+                if ! grep -Fxq \
+                    "Replication verification SUCCESS" \
+                    <<< "$STDOUT"; then
+
+                    echo "ERROR: Replication verification was not completed."
+                    exit 1
+
+                fi
+
+                if ! grep -Fxq \
+                    "Remote replication script completed successfully." \
+                    <<< "$STDOUT"; then
+
+                    echo "ERROR: Remote replication script did not finish."
+                    exit 1
+
+                fi
+
                 echo "MySQL replication completed."
                 exit 0
                 ;;
+
 
             Pending|InProgress|Delayed|Cancelling)
                 ;;
