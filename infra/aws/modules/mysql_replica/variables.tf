@@ -53,3 +53,8 @@ variable "ssh_port" {
 variable "mysql_image" {
   type = string
 }
+
+variable "rds_admin_secret_arn" {
+  description = "RDS administrator Secret ARN for replica initialization"
+  type        = string
+}

@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - "infra/aws/**"
+      - "db/**"
       - ".github/workflows/aws-infra.yml"
 
   push:
     branches: [main]
     paths:
       - "infra/aws/**"
+      - "db/**"
       - ".github/workflows/aws-infra.yml"
 
   # 수동 실행 옵션
@@ -87,6 +89,15 @@ jobs:
       - name: Terraform Validate
         run: terraform validate
 
+      # Shell Script 문법 검증 추가
+      - name: Validate Database Scripts
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash -n db/run-ddl.sh
+          bash -n db/init-rds.sh
+          bash -n db/run-replication.sh
+          bash -n db/init-replication.sh
+
   # ==========================================
   # CD: Terraform 자동 / 수동 배포 및 삭제
   # ==========================================
@@ -140,6 +151,7 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
 
       - name: AWS OIDC Authentication
         uses: aws-actions/configure-aws-credentials@v4
@@ -245,3 +257,23 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           bash db/run-ddl.sh
+
+      # ======================================
+      # MySQL Replication 초기화 및 검증
+      # ======================================
+
+      - name: Initialize MySQL Replication
+        if: >-
+          ${{
+            success() &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              (
+                github.event_name == 'workflow_dispatch' &&
+                inputs.operation == 'db-init'
+              )
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash db/run-replication.sh

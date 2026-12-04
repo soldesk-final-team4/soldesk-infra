@@ -27,7 +27,7 @@ locals {
   }, var.resource_names)
 
   # single: nat_primary_az_key만 / per_az: 모든 Public Subnet
-  nat_keys = var.nat_gateway_mode == "per_az" ? [var.nat_primary_az_key] : keys(var.public_subnets)
+  nat_keys = var.nat_gateway_mode == "single" ? [var.nat_primary_az_key] : keys(var.public_subnets)
 }
 
 #------------------------------------------------------------------------------

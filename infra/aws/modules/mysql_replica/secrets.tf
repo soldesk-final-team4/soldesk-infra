@@ -24,21 +24,66 @@ resource "aws_iam_role" "secrets" {
 resource "aws_iam_role_policy" "secrets" {
   name = "${var.name_prefix}-MySQL-Replica-Secret-Policy"
   role = aws_iam_role.secrets.name
+
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Action = [
-        "secretsmanager:GetSecretValue",
-        "secretsmanager:ListSecretVersionIds",
-        "secretsmanager:PutSecretValue"
-      ]
-      Resource = aws_secretsmanager_secret.admin.arn
-    }]
+
+    Statement = [
+      {
+        Sid    = "ReplicaAndReplicationSecrets"
+        Effect = "Allow"
+
+        Action = [
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:ListSecretVersionIds",
+          "secretsmanager:PutSecretValue"
+        ]
+
+        Resource = [
+          aws_secretsmanager_secret.admin.arn,
+          aws_secretsmanager_secret.replication.arn
+        ]
+      },
+      {
+        Sid    = "ReadRDSAdminSecret"
+        Effect = "Allow"
+
+        Action = [
+          "secretsmanager:GetSecretValue"
+        ]
+
+        Resource = var.rds_admin_secret_arn
+      }
+    ]
   })
 }
 
 resource "aws_iam_instance_profile" "secrets" {
   name = "${var.name_prefix}-MySQL-Replica-InstanceProfile"
   role = aws_iam_role.secrets.name
+}
+
+#------------------------------------------------------------------------------
+# MySQL Replica EC2 SSM 접근 권한
+#------------------------------------------------------------------------------
+
+resource "aws_iam_role_policy_attachment" "replica_ssm" {
+  role       = aws_iam_role.secrets.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+
+
+#------------------------------------------------------------------------------
+# RDS → EC2 MySQL 복제 전용 Secret
+#------------------------------------------------------------------------------
+
+resource "aws_secretsmanager_secret" "replication" {
+  name_prefix             = "soldesk/mysql/repl-link-"
+  description             = "MySQL replication account credential"
+  recovery_window_in_days = 7
+
+  tags = {
+    Name = "${var.name_prefix}-MySQL-Replication-Secret"
+  }
 }

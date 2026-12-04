@@ -116,7 +116,7 @@ module "rds" {
   # 백업 및 삭제 설정
   backup_retention_period = 1
   deletion_protection     = false
-  skip_final_snapshot     = false
+  skip_final_snapshot     = true
 }
 
 
@@ -200,6 +200,9 @@ module "mysql_replica" {
   db_port          = var.db_port
   ssh_port         = var.bastion_ssh_port
   mysql_image      = "mysql:8.4"
+
+  # RDS Mysql 데이터 복제를 위해 Root Module에서 변수 전달
+  rds_admin_secret_arn = module.rds.db_secret_arn
 
   # user_data requires completed NAT routing before instance launch.
   depends_on = [module.network]

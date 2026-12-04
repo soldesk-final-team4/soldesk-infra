@@ -13,3 +13,8 @@ output "security_group_id" {
 output "admin_secret_arn" {
   value = aws_secretsmanager_secret.admin.arn
 }
+
+output "replication_secret_arn" {
+  description = "Replication account Secret ARN"
+  value       = aws_secretsmanager_secret.replication.arn
+}

@@ -1,3 +1,6 @@
+# 역할 : RDS Schema 초기화
+# 실행위치 : Bastion EC2
+
 #!/bin/bash
 set -euo pipefail
 

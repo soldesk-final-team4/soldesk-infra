@@ -113,6 +113,7 @@ resource "aws_instance" "this" {
 
   depends_on = [
     aws_iam_role_policy.secrets,
+    aws_iam_role_policy_attachment.replica_ssm,
     aws_vpc_security_group_egress_rule.package_download,
     aws_vpc_security_group_egress_rule.to_rds,
     aws_vpc_security_group_ingress_rule.rds_from_replica

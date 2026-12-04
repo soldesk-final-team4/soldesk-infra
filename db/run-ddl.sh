@@ -1,3 +1,6 @@
+# 역할 : Bastion으로 DDL 실행 요청
+# 실행위치 : Github Action
+
 #!/bin/bash
 set -euo pipefail
 

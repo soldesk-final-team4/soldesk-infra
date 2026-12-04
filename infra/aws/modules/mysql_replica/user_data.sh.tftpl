@@ -2,7 +2,10 @@
 set -euo pipefail
 umask 077
 
-# Existing NAT gateway is used by DB-c only.
+# SSM Agent 활성화
+systemctl enable --now amazon-ssm-agent
+
+# Docker 및 필수 패키지 설치 / Existing NAT gateway is used by DB-c only.
 dnf install -y docker openssl ca-certificates awscli-2 python3
 systemctl enable --now docker
 

@@ -146,7 +146,7 @@ variable "private_db_subnet_tags" {
 variable "nat_gateway_mode" {
   description = "single: nat_primary_az_key에만 NAT / per_az: Public Subnet마다 NAT"
   type        = string
-  default     = "single" # 개발: single, 가용성 필요 시 per_az
+  default     = "per_az" # 개발: single, 가용성 필요 시 per_az
 
   validation {
     condition     = contains(["single", "per_az"], var.nat_gateway_mode)

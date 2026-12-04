@@ -161,3 +161,8 @@ output "mysql_replica_admin_secret_arn" {
   description = "ARN only; administrator password is never a Terraform output"
   value       = one(module.mysql_replica[*].admin_secret_arn)
 }
+
+output "mysql_replication_secret_arn" {
+  description = "RDS to EC2 replication Secret ARN"
+  value       = one(module.mysql_replica[*].replication_secret_arn)
+}
