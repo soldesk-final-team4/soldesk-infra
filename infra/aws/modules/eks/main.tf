@@ -100,7 +100,7 @@ module "cluster" {
 
       # Worker Node 설정
       ami_type       = "AL2023_x86_64_STANDARD"
-      instance_types = ["t3.small"]
+      instance_types = ["t3.medium"]
       capacity_type  = "ON_DEMAND"
 
       min_size     = 2
