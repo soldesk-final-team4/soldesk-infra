@@ -28,6 +28,11 @@ variable "eks_node_security_group_id" {
   type        = string
 }
 
+variable "eks_admin_role_arn" {
+  description = "IAM Role ARN for EKS cluster administration"
+  type        = string
+}
+
 # -----------------------------------------------------------------------------
 # EKS Cluster
 # -----------------------------------------------------------------------------

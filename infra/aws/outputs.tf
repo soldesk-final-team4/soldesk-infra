@@ -87,58 +87,6 @@ output "bastion_instance_profile_name" {
 }
 
 
-
-#------------------------------------------------------------------------------
-# Cognito Outputs
-#------------------------------------------------------------------------------
-
-output "cognito_user_pool_id" {
-  value = module.cognito.user_pool_id
-}
-
-output "cognito_user_pool_arn" {
-  value = module.cognito.user_pool_arn
-}
-
-output "cognito_client_id" {
-  value = module.cognito.client_id
-}
-
-output "cognito_domain" {
-  value = module.cognito.domain_url
-}
-
-output "cognito_lambda_function_name" {
-  value = module.cognito.lambda_function_name
-}
-
-output "cognito_lambda_role_arn" {
-  value = module.iam.cognito_lambda_role_arn
-}
-
-
-
-#------------------------------------------------------------------------------
-# S3 Outputs
-#------------------------------------------------------------------------------
-
-output "s3_food_images_bucket_name" {
-  description = "음식 이미지 저장용 S3 Bucket 이름"
-  value       = module.s3.bucket_name
-}
-
-output "s3_food_images_bucket_arn" {
-  description = "음식 이미지 저장용 S3 Bucket ARN"
-  value       = module.s3.bucket_arn
-}
-
-output "s3_food_images_regional_domain_name" {
-  description = "음식 이미지 S3 Regional Domain Name"
-  value       = module.s3.bucket_regional_domain_name
-}
-
-
-
 #------------------------------------------------------------------------------
 # AZ-c EC2 MySQL replica (training / manual failover)
 #  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 

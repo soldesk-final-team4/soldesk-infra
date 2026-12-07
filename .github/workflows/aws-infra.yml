@@ -133,6 +133,7 @@ jobs:
       TF_VAR_cluster_name: ${{ vars.EKS_CLUSTER_NAME }}
       TF_VAR_kubernetes_version: ${{ vars.EKS_KUBERNETES_VERSION }}
       TF_VAR_api_access_cidrs: ${{ vars.EKS_API_ACCESS_CIDRS }}
+      TF_VAR_eks_admin_role_arn: ${{ vars.AWS_ROLE_ARN }}
     permissions:
       contents: read
       id-token: write
@@ -220,28 +221,10 @@ jobs:
             inputs.operation == 'destroy-plan' ||
             inputs.operation == 'destroy'
           )
-        env:
-          DESTROY_TARGET: ${{ inputs.destroy_target }}
         run: |
-          case "$DESTROY_TARGET" in
-            all)
-              terraform plan -destroy -input=false \
-                -lock-timeout=5m \
-                -out=tfplan-destroy
-              ;;
-
-            module.network|module.eks|module.rds|module.ecr)
-              terraform plan -destroy -input=false \
-                -lock-timeout=5m \
-                -target="$DESTROY_TARGET" \
-                -out=tfplan-destroy
-              ;;
-
-            *)
-              echo "ERROR: Select a valid destroy target."
-              exit 1
-              ;;
-          esac
+          terraform plan -destroy -input=false \
+            -lock-timeout=5m \
+            -out=tfplan-destroy
 
       # ======================================
       # 전체 인프라 삭제

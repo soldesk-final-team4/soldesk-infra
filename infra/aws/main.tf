@@ -42,16 +42,6 @@ module "network" {
 }
 
 
-
-# =====================================
-# ECR(Elastic Container Registry)
-# =====================================
-module "ecr" {
-  source = "./modules/ecr"
-}
-
-
-
 # =====================================
 # EC2 (Bastion)
 # =====================================
@@ -134,49 +124,6 @@ module "iam" {
   # 신규 추가
   bastion_rds_app_secret_arn = aws_secretsmanager_secret.primary_app.arn
 
-  # Cognito Lambda 관련 설정
-  cognito_user_pool_arn = module.cognito.user_pool_arn
-}
-
-
-#------------------------------------------------------------------------------
-# Cognito Module
-#------------------------------------------------------------------------------
-
-module "cognito" {
-  source = "./modules/cognito"
-
-  name_prefix    = var.name_prefix
-  aws_region     = var.aws_region
-  aws_account_id = var.aws_account_id
-
-  callback_urls = var.cognito_callback_urls
-
-  lambda_role_arn = module.iam.cognito_lambda_role_arn
-}
-
-
-
-#------------------------------------------------------------------------------
-# S3 Module
-#------------------------------------------------------------------------------
-
-module "s3" {
-  source = "./modules/s3"
-
-  # S3 Bucket 기본 설정
-  bucket_name = "sol-food-images-${var.aws_account_id}"
-
-  # false : 파일이 남아 있으면 삭제 실패, true : 파일 및 객체 버전까지 삭제
-  force_destroy = true
-  # S3 버전관리
-  enable_versioning = true
-
-  # 추가 태그
-  tags = {
-    Project = "SOL-Dining"
-    Role    = "FoodImageStorage"
-  }
 }
 
 
@@ -210,6 +157,8 @@ module "mysql_replica" {
   # user_data requires completed NAT routing before instance launch.
   depends_on = [module.network]
 }
+
+
 module "eks" {
   source = "./modules/eks"
 
@@ -221,4 +170,6 @@ module "eks" {
   private_subnet_ids = values(module.network.private_app_subnet_ids)
 
   eks_node_security_group_id = module.network.security_group_ids["eks_node"]
+
+  eks_admin_role_arn = var.eks_admin_role_arn
 }

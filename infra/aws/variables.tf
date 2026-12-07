@@ -311,3 +311,8 @@ variable "api_access_cidrs" {
   description = "IPv4 CIDR blocks allowed to access the public EKS API endpoint"
   type        = list(string)
 }
+
+variable "eks_admin_role_arn" {
+  description = "IAM Role ARN for EKS cluster administration"
+  type        = string
+}
