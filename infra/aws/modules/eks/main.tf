@@ -19,8 +19,8 @@ module "cluster" {
   # Terraform 실행 주체의 자동 관리자 등록 비활성화
   enable_cluster_creator_admin_permissions = false
 
-  # 지정된 IAM Role을 EKS 관리자로 등록
   access_entries = {
+    # GitHub Actions 관리자 권한
     cluster_creator = {
       principal_arn = var.eks_admin_role_arn
       type          = "STANDARD"
@@ -28,6 +28,22 @@ module "cluster" {
       policy_associations = {
         admin = {
           policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+          access_scope = {
+            type = "cluster"
+          }
+        }
+      }
+    }
+
+    # AWS 콘솔 사용자 조회 권한
+    user1 = {
+      principal_arn = "arn:aws:iam::350353785437:user/user1"
+      type          = "STANDARD"
+
+      policy_associations = {
+        view = {
+          policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"
 
           access_scope = {
             type = "cluster"
