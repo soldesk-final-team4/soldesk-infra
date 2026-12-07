@@ -18,6 +18,10 @@ module "cluster" {
 
   enable_cluster_creator_admin_permissions = true
 
+  # EKS Cluster IAM Role
+  iam_role_name            = "${var.cluster_name}-Cluster-Role"
+  iam_role_use_name_prefix = false
+
   addons = {
     vpc-cni = {
       before_compute = true
@@ -35,80 +39,9 @@ module "cluster" {
       min_size     = 2
       desired_size = 2
       max_size     = 3
-    }
-  }
-}
-# -----------------------------------------------------------------------------
-# WEB Service - reservation-web
-# -----------------------------------------------------------------------------
 
-resource "kubernetes_service_v1" "reservation_web" {
-  metadata {
-    name      = "reservation-web"
-    namespace = var.workload_namespace
-  }
-
-  spec {
-    type = "ClusterIP"
-
-    selector = {
-      app = "reservation-web"
-    }
-
-    port {
-      protocol    = "TCP"
-      port        = 80
-      target_port = "http"
-    }
-  }
-}
-
-# -----------------------------------------------------------------------------
-# WAS Service - reservation-was
-# -----------------------------------------------------------------------------
-
-resource "kubernetes_service_v1" "reservation_was" {
-  metadata {
-    name      = "reservation-was"
-    namespace = var.workload_namespace
-  }
-
-  spec {
-    type = "ClusterIP"
-
-    selector = {
-      app = "reservation-was"
-    }
-
-    port {
-      protocol    = "TCP"
-      port        = 80
-      target_port = "http"
-    }
-  }
-}
-
-# -----------------------------------------------------------------------------
-# WAS Service - was
-# -----------------------------------------------------------------------------
-
-resource "kubernetes_service_v1" "was" {
-  metadata {
-    name      = "was"
-    namespace = var.workload_namespace
-  }
-
-  spec {
-    type = "ClusterIP"
-
-    selector = {
-      app = "reservation-was"
-    }
-
-    port {
-      protocol    = "TCP"
-      port        = 8000
-      target_port = "8000"
+      iam_role_name            = "${var.cluster_name}-NodeGroup-Role"
+      iam_role_use_name_prefix = false
     }
   }
 }
