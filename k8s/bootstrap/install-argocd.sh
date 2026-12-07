@@ -32,7 +32,7 @@ echo "=========================================="
 echo "SOL Dining Argo CD Bootstrap"
 echo "Cluster: ${CLUSTER_NAME}"
 echo "Region : ${AWS_REGION}"
-echo "Profile: ${AWS_PROFILE}"
+echo "Profile: ${AWS_PROFILE:-OIDC/Environment}"
 echo "Chart  : ${CHART_VERSION}"
 echo "=========================================="
 
