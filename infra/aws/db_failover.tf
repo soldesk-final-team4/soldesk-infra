@@ -3,7 +3,8 @@ resource "aws_ssm_parameter" "db_failover_state" {
   name        = "/soldesk/db/failover-state"
   description = "Active application DB and failover state"
   type        = "String"
-  value       = jsonencode({
+
+  value = jsonencode({
     state      = "NORMAL"
     secret_arn = aws_secretsmanager_secret.primary_app.arn
   })
