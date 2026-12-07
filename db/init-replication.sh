@@ -76,6 +76,9 @@ echo "MySQL bootstrap completed."
 exec 9>/opt/sol-mysql/replication.lock
 flock -n 9 || fail "Another replication initialization is running."
 
+[ ! -e /opt/sol-mysql/promotion-started ] ||
+    fail "Promotion has started. Replication initialization refused."
+
 #------------------------------------------------------------------------------
 # 3. 임시 작업환경 및 MySQL 접속 함수
 #------------------------------------------------------------------------------

@@ -7,11 +7,13 @@ import ssl
 from sqlalchemy import URL, make_url
 
 
-def database_settings(demo):
+def database_settings(demo, secret_arn=None):
 
     secret = None
 
     raw = os.getenv("DATABASE_URL")
+    if secret_arn and (raw or os.getenv("DB_HOST")):
+        raise RuntimeError("DB overrides are not allowed in failover mode")
 
     # ---------------------------------------------------------
     # 1. 로컬 개발환경 또는 직접 전달된 DB URL
@@ -41,7 +43,7 @@ def database_settings(demo):
         )
 
         response = client.get_secret_value(
-            SecretId=os.environ["DB_SECRET_ARN"]
+            SecretId=secret_arn or os.environ["DB_SECRET_ARN"]
         )
 
         secret = json.loads(response["SecretString"])
@@ -49,7 +51,7 @@ def database_settings(demo):
         host = os.getenv("DB_HOST") or secret["host"]
 
         if (
-            secret.get("db_role") == "replica"
+            (secret.get("ca_pem") or secret.get("db_role") == "replica")
             and host != secret["host"]
         ):
             raise RuntimeError(
@@ -93,7 +95,7 @@ def database_settings(demo):
 
         if not demo:
 
-            if secret and secret.get("db_role") == "replica":
+            if secret and (secret.get("ca_pem") or secret.get("db_role") == "replica"):
 
                 ca_pem = secret.get("ca_pem")
 

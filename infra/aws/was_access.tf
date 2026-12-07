@@ -30,6 +30,8 @@ module "was_access" {
   eks_cluster_name  = var.eks_cluster_name
   image_bucket_name = module.s3.bucket_name
 
+  db_failover_state_parameter_arn = aws_ssm_parameter.db_failover_state.arn
+
   db_secret_arns = concat(
     [aws_secretsmanager_secret.primary_app.arn],
     module.mysql_replica[*].app_secret_arn

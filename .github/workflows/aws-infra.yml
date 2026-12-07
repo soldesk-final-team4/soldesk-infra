@@ -98,6 +98,9 @@ jobs:
           bash -n db/run-replication.sh
           bash -n db/init-replication.sh
           bash -n db/was-account-common.sh
+          bash -n db/check-failover-state.sh
+          bash -n db/promote-replica.sh
+          bash -n db/run-failover.sh
 
   # ==========================================
   # CD: Terraform 자동 / 수동 배포 및 삭제
@@ -167,6 +170,15 @@ jobs:
         run: |
           terraform init -input=false \
             -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      - name: Protect active DB before infrastructure changes
+        if: >-
+          github.event_name == 'push' ||
+          inputs.operation == 'apply' ||
+          inputs.operation == 'destroy' ||
+          inputs.operation == 'db-init'
+        working-directory: ${{ github.workspace }}
+        run: bash db/check-failover-state.sh allow-bootstrap
 
       # ======================================
       # 일반 Plan

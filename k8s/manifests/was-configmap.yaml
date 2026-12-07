@@ -1,6 +1,6 @@
 # <...> 부분은 팀장님에게 받은 값으로 교체한다.
 # 이 값들은 비밀번호가 아니다(ID, 도메인, ARN). 비밀번호는 Secrets Manager에 있다.
-# DATABASE_URL은 넣지 않는다. 있으면 DB_SECRET_ARN보다 우선 사용된다.
+# Failover 모드에서는 DATABASE_URL, DB_HOST를 넣지 않는다.
 # ConfigMap을 바꾼 뒤에는 Pod를 다시 시작해야 반영된다: kubectl rollout restart deployment/soldesk-was
 apiVersion: v1
 kind: ConfigMap
@@ -11,8 +11,8 @@ data:
   AWS_REGION: ap-northeast-2
   # S3
   S3_IMAGE_BUCKET: <이미지 버킷 이름>
-  # RDS (Secrets Manager)
-  DB_SECRET_ARN: <앱용 DB Secret ARN>
+  # DB failover routing (SSM Parameter Store -> Secrets Manager)
+  DB_FAILOVER_STATE_PARAMETER: /soldesk/db/failover-state
   DB_SSL_CA: /etc/ssl/certs/rds-global-bundle.pem
   DB_NAME: soldining
   # Cognito

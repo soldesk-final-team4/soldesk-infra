@@ -39,6 +39,12 @@ resource "aws_iam_role_policy" "was" {
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = var.db_secret_arns
       },
+      {
+        Sid      = "ReadDBFailoverState"
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = var.db_failover_state_parameter_arn
+      },
     ]
   })
 }

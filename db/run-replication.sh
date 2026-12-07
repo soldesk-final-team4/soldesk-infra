@@ -10,6 +10,8 @@ set -euo pipefail
 
 AWS_REGION="${AWS_REGION:-ap-northeast-2}"
 
+bash db/check-failover-state.sh
+
 TF_OUTPUT=$(terraform -chdir=infra/aws output -json)
 
 REPLICA_ID=$(jq -r \

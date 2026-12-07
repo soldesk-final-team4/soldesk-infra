@@ -2,6 +2,8 @@ import os
 import json
 import base64
 import uuid
+import time as clock
+from threading import RLock
 from flask import Response
 from storage import ImageStore, normalize_image
 from db_config import database_settings
@@ -27,10 +29,60 @@ if not DEMO and not all((POOL, CLIENT, DOMAIN)):
 if not DEMO and not DOMAIN.startswith('https://'):
     raise RuntimeError('COGNITO_DOMAIN must be https://')
 jwks = jwt.PyJWKClient(f'{ISSUER}/.well-known/jwks.json', timeout=5) if not DEMO else None
-db_url, db_args = database_settings(DEMO)
-engine = create_engine(db_url, connect_args=db_args, pool_pre_ping=True, pool_recycle=300)
+FAILOVER_PARAMETER = os.getenv('DB_FAILOVER_STATE_PARAMETER') if not DEMO else None
+engine = None
+Session = None
+active_secret_arn = None
+state_expires = 0.0
+route_state = None
+route_lock = RLock()
+
+if not FAILOVER_PARAMETER:
+    db_url, db_args = database_settings(DEMO)
+    engine = create_engine(db_url, connect_args=db_args, pool_pre_ping=True, pool_recycle=300)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+
 image_store = ImageStore(DEMO)
-Session = sessionmaker(bind=engine, expire_on_commit=False)
+
+def routed_session():
+    global engine, Session, active_secret_arn, state_expires, route_state
+    if not FAILOVER_PARAMETER:
+        return Session()
+
+    with route_lock:
+        now = clock.monotonic()
+        if now >= state_expires:
+            import boto3
+            from botocore.config import Config
+            client = boto3.client(
+                'ssm', region_name=os.getenv('AWS_REGION', 'ap-northeast-2'),
+                config=Config(connect_timeout=2, read_timeout=3, retries={'total_max_attempts': 2})
+            )
+            route_state = json.loads(client.get_parameter(Name=FAILOVER_PARAMETER)['Parameter']['Value'])
+            state_expires = clock.monotonic() + 5
+
+        if route_state.get('state') not in ('NORMAL', 'EC2_PRIMARY'):
+            raise RuntimeError('Database failover in progress')
+        arn = route_state['secret_arn']
+        if arn != active_secret_arn or Session is None:
+            url, args = database_settings(DEMO, secret_arn=arn)
+            candidate = create_engine(url, connect_args=args, pool_pre_ping=True, pool_recycle=300)
+            try:
+                with candidate.connect() as conn:
+                    if tuple(conn.execute(text('SELECT @@read_only, @@super_read_only')).one()) != (0, 0):
+                        raise RuntimeError('Selected database is not writable')
+            except Exception:
+                candidate.dispose()
+                raise
+            old = engine
+            engine = candidate
+            Session = sessionmaker(bind=engine, expire_on_commit=False)
+            active_secret_arn = arn
+            if old is not None:
+                old.dispose()
+            app.logger.info('Active DB route changed: %s', route_state['state'])
+        return Session()
+
 KST = ZoneInfo('Asia/Seoul')
 class Base(DeclarativeBase): pass
 class Restaurant(Base):
@@ -84,13 +136,20 @@ class RestaurantRequest(Base):
     __table_args__ = (CheckConstraint("status IN ('PENDING','APPROVED','REJECTED')"),)
 
 @app.before_request
-def open_db(): g.db = Session()
+def open_db():
+    if request.path == '/api/health':
+        return
+    try:
+        g.db = routed_session()
+    except Exception as exc:
+        app.logger.warning('Database routing unavailable: %s', type(exc).__name__)
+        return jsonify(error='데이터베이스 연결 전환 중입니다.'), 503
 @app.teardown_request
 def close_db(_):
     if 'db' in g: g.db.close()
 @app.errorhandler(SQLAlchemyError)
 def db_error(exc):
-    g.db.rollback()
+    if 'db' in g: g.db.rollback()
     app.logger.error('Database operation failed: %s', type(exc).__name__)
     return jsonify(error='데이터베이스 처리 중 오류가 발생했습니다.'), 503
 @app.errorhandler(413)
@@ -148,7 +207,11 @@ def config(): return jsonify(demo=DEMO, cognito_domain=DOMAIN if not DEMO else '
 def health(): return jsonify(status='ok')
 @app.get('/api/ready')
 def ready():
-    g.db.execute(text('SELECT 1')); return jsonify(status='ready')
+    if DEMO:
+        g.db.execute(text('SELECT 1'))
+    elif tuple(g.db.execute(text('SELECT @@read_only, @@super_read_only')).one()) != (0, 0):
+        return jsonify(status='not-ready'), 503
+    return jsonify(status='ready')
 @app.get('/api/me')
 @authenticate()
 def me(): return jsonify(sub=g.sub, groups=g.groups)
@@ -331,6 +394,8 @@ def menu_image(mid):
 
 @app.cli.command('init-db')
 def init_db():
+    if not DEMO:
+        raise RuntimeError("Use managed DB initialization in AWS")
     Base.metadata.create_all(engine)
     print('Schema initialized')
 @app.cli.command('seed-demo')

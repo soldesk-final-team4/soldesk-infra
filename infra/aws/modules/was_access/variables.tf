@@ -51,3 +51,8 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "db_failover_state_parameter_arn" {
+  description = "Runtime failover state parameter ARN"
+  type        = string
+}

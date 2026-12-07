@@ -10,6 +10,8 @@ set -euo pipefail
 
 AWS_REGION="${AWS_REGION:-ap-northeast-2}"
 
+bash db/check-failover-state.sh
+
 DB_HOST=$(terraform -chdir=infra/aws output -raw rds_address)
 
 DB_PORT=$(terraform -chdir=infra/aws output -raw rds_port)

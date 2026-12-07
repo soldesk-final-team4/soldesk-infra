@@ -1,0 +1,46 @@
+name: DB Failover
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_failover:
+        description: "Type PROMOTE to fence RDS and accept possible async replication data loss"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  failover:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_failover == 'PROMOTE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: terraform-aws
+      cancel-in-progress: false
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+      - name: Initialize Terraform backend (read outputs only)
+        run: terraform -chdir=infra/aws init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"
+      - name: Validate failover scripts
+        run: |
+          bash -n db/promote-replica.sh
+          bash -n db/run-failover.sh
+      - name: Fence RDS and promote replica
+        run: bash db/run-failover.sh
