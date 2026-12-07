@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# ==========================================
+# SOL Dining - Argo CD Bootstrap
+# 기존 IAM user1 / default Profile
+# ==========================================
+
+AWS_REGION="${AWS_REGION:-ap-northeast-2}"
+AWS_PROFILE="${AWS_PROFILE:-default}"
+CLUSTER_NAME="${CLUSTER_NAME:-SOL-EKS}"
+KUBE_CONTEXT="sol-eks"
+
+export AWS_REGION
+export AWS_PROFILE
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+CHART_VERSION="$(cat "${SCRIPT_DIR}/argocd-chart-version.txt")"
+
+if [[ -z "${CHART_VERSION}" ]]; then
+  echo "ERROR: Argo CD chart version is empty."
+  exit 1
+fi
+
+echo "=========================================="
+echo "SOL Dining Argo CD Bootstrap"
+echo "Cluster: ${CLUSTER_NAME}"
+echo "Region : ${AWS_REGION}"
+echo "Profile: ${AWS_PROFILE}"
+echo "Chart  : ${CHART_VERSION}"
+echo "=========================================="
+
+# 1. AWS 인증 확인
+
+aws sts get-caller-identity
+
+ACCOUNT_ID="$(aws sts get-caller-identity \
+  --query Account \
+  --output text)"
+
+if [[ "${ACCOUNT_ID}" != "350353785437" ]]; then
+  echo "ERROR: Unexpected AWS account."
+  exit 1
+fi
+
+# 2. EKS 접속 설정
+
+aws eks update-kubeconfig \
+  --name "${CLUSTER_NAME}" \
+  --region "${AWS_REGION}" \
+  --alias "${KUBE_CONTEXT}"
+
+# 3. Kubernetes 관리자 권한 확인
+
+if [[ "$(kubectl --context "${KUBE_CONTEXT}" \
+  auth can-i create clusterrolebindings)" != "yes" ]]; then
+
+  echo "ERROR: Kubernetes admin permission required."
+  exit 1
+fi
+
+# 4. Worker Node 상태 확인
+
+kubectl --context "${KUBE_CONTEXT}" get nodes
+
+kubectl --context "${KUBE_CONTEXT}" wait \
+  --for=condition=Ready \
+  nodes --all \
+  --timeout=300s
+
+kubectl --context "${KUBE_CONTEXT}" get nodes \
+  -L node.kubernetes.io/instance-type,topology.kubernetes.io/zone
+
+# 5. Helm Repository 등록
+
+helm repo add argo \
+  https://argoproj.github.io/argo-helm \
+  --force-update
+
+helm repo update
+
+# 6. Argo CD 설치
+
+helm upgrade --install argocd argo/argo-cd \
+  --kube-context "${KUBE_CONTEXT}" \
+  --namespace argocd \
+  --create-namespace \
+  --version "${CHART_VERSION}" \
+  --values "${SCRIPT_DIR}/argocd-values.yaml" \
+  --wait \
+  --wait-for-jobs \
+  --timeout 10m
+
+# 7. Argo CD CRD 준비 확인
+
+kubectl --context "${KUBE_CONTEXT}" wait \
+  --for=condition=Established \
+  crd/applications.argoproj.io \
+  --timeout=120s
+
+# 8. GitHub Application 연동
+
+kubectl --context "${KUBE_CONTEXT}" apply \
+  -f "${SCRIPT_DIR}/argocd-application.yaml"
+
+# 9. GitOps 동기화 확인
+
+kubectl --context "${KUBE_CONTEXT}" \
+  -n argocd wait \
+  --for=jsonpath='{.status.sync.status}'=Synced \
+  application/sol-dining \
+  --timeout=600s
+
+kubectl --context "${KUBE_CONTEXT}" \
+  -n argocd wait \
+  --for=jsonpath='{.status.health.status}'=Healthy \
+  application/sol-dining \
+  --timeout=600s
+
+# 10. WEB/WAS 배포 결과 확인
+
+kubectl --context "${KUBE_CONTEXT}" \
+  get applications -n argocd
+
+kubectl --context "${KUBE_CONTEXT}" \
+  get pods -n argocd
+
+kubectl --context "${KUBE_CONTEXT}" \
+  get pods -n sol-dining
+
+kubectl --context "${KUBE_CONTEXT}" \
+  get deployments -n sol-dining
+
+echo "=========================================="
+echo "Argo CD Bootstrap completed."
+echo "SOL Dining GitOps deployment completed."
+echo "=========================================="
