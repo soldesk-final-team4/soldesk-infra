@@ -293,3 +293,24 @@ variable "mysql_replica_instance_type" {
   type        = string
   default     = "t3.micro"
 }
+# -----------------------------------------------------------------------------
+# EKS
+# -----------------------------------------------------------------------------
+
+variable "cluster_name" {
+  description = "Name of the EKS cluster"
+  type        = string
+}
+
+variable "kubernetes_version" {
+  description = "Kubernetes version for the EKS cluster"
+  type        = string
+}
+
+variable "api_access_cidrs" {
+  description = "IPv4 CIDR blocks allowed to access the public EKS API endpoint"
+  type        = list(string)
+}
+# -----------------------------------------------------------------------------
+# EKS
+# -----------------------------------------------------------------------------

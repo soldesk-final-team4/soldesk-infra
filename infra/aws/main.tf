@@ -210,3 +210,13 @@ module "mysql_replica" {
   # user_data requires completed NAT routing before instance launch.
   depends_on = [module.network]
 }
+module "eks" {
+  source = "./modules/eks"
+
+  cluster_name       = var.cluster_name
+  kubernetes_version = var.kubernetes_version
+  api_access_cidrs   = var.api_access_cidrs
+
+  vpc_id             = module.network.vpc_id
+  private_subnet_ids = values(module.network.private_app_subnet_ids)
+}
