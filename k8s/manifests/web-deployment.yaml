@@ -1,19 +1,19 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: soldesk-web
+  name: sol-web
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: soldesk-web
+      app: sol-web
   template:
     metadata:
       labels:
-        app: soldesk-web
+        app: sol-web
     spec:
       containers:
         - name: web
-          image: soldesk-web
+          image: sol-web
           ports:
             - containerPort: 80

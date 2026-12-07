@@ -27,16 +27,43 @@ module "cluster" {
   encryption_config        = null
   attach_encryption_policy = false
 
+  # EKS Security Group 네이밍
+  security_group_name            = "${var.cluster_name}-Cluster-SG"
+  security_group_use_name_prefix = false
+
+  node_security_group_name            = "${var.cluster_name}-ManagedNode-SG"
+  node_security_group_use_name_prefix = false
+
   addons = {
     vpc-cni = {
       before_compute = true
     }
-    kube-proxy = {}
-    coredns    = {}
+    kube-proxy             = {}
+    coredns                = {}
+    eks-pod-identity-agent = {}
   }
 
   eks_managed_node_groups = {
     application = {
+
+      # Node Group 이름
+      name            = "${var.cluster_name}-Application-NG"
+      use_name_prefix = false
+
+      vpc_security_group_ids = [
+        var.eks_node_security_group_id
+      ]
+
+      # Launch Template 이름
+      launch_template_name            = "${var.cluster_name}-Application-LT"
+      launch_template_use_name_prefix = false
+
+      # Worker Node의 Name 태그
+      launch_template_tags = {
+        Name = "${var.cluster_name}-WorkerNode"
+      }
+
+      # Worker Node 설정
       ami_type       = "AL2023_x86_64_STANDARD"
       instance_types = ["t3.small"]
       capacity_type  = "ON_DEMAND"
@@ -45,6 +72,7 @@ module "cluster" {
       desired_size = 2
       max_size     = 3
 
+      # IAM Role
       iam_role_name            = "${var.cluster_name}-NodeGroup-Role"
       iam_role_use_name_prefix = false
     }

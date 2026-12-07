@@ -17,13 +17,13 @@ variable "eks_cluster_name" {
 variable "namespace" {
   description = "WAS가 배포된 Kubernetes Namespace (k8s/manifests에 namespace 지정이 없으면 default)"
   type        = string
-  default     = "default"
+  default     = "sol-dining"
 }
 
 variable "service_account_name" {
   description = "WAS Pod의 ServiceAccount 이름 (k8s/manifests/was-serviceaccount.yaml과 동일)"
   type        = string
-  default     = "soldesk-was"
+  default     = "sol-was"
 }
 
 variable "image_bucket_name" {

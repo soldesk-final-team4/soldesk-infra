@@ -1,5 +1,5 @@
 resource "aws_ecr_repository" "web" {
-  name                 = "soldesk-web"
+  name                 = "sol-web"
   image_tag_mutability = "IMMUTABLE"
   force_delete         = true
 
@@ -9,7 +9,7 @@ resource "aws_ecr_repository" "web" {
 }
 
 resource "aws_ecr_repository" "was" {
-  name                 = "soldesk-was"
+  name                 = "sol-was"
   image_tag_mutability = "IMMUTABLE"
   force_delete         = true
 

@@ -30,6 +30,10 @@ module "was_access" {
   eks_cluster_name  = var.eks_cluster_name
   image_bucket_name = module.s3.bucket_name
 
+  # Kubernetes 네이밍 연동
+  namespace            = "sol-dining"
+  service_account_name = "sol-was"
+
   db_failover_state_parameter_arn = aws_ssm_parameter.db_failover_state.arn
 
   db_secret_arns = concat(

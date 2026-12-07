@@ -1,16 +1,16 @@
 # <...> 부분은 팀장님에게 받은 값으로 교체한다.
 # 이 값들은 비밀번호가 아니다(ID, 도메인, ARN). 비밀번호는 Secrets Manager에 있다.
 # Failover 모드에서는 DATABASE_URL, DB_HOST를 넣지 않는다.
-# ConfigMap을 바꾼 뒤에는 Pod를 다시 시작해야 반영된다: kubectl rollout restart deployment/soldesk-was
+# ConfigMap을 바꾼 뒤에는 Pod를 다시 시작해야 반영된다: kubectl rollout restart deployment/sol-was -n sol-dining
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: soldesk-was-config
+  name: sol-was-config
 data:
   DEMO_MODE: "false" # AWS에서는 반드시 false
   AWS_REGION: ap-northeast-2
   # S3
-  S3_IMAGE_BUCKET: soldesk-food-images-350353785437
+  S3_IMAGE_BUCKET: sol-food-images-350353785437
   # DB failover routing (SSM Parameter Store -> Secrets Manager)
   DB_FAILOVER_STATE_PARAMETER: /soldesk/db/failover-state
   DB_SSL_CA: /etc/ssl/certs/rds-global-bundle.pem
@@ -19,4 +19,4 @@ data:
   COGNITO_REGION: ap-northeast-2
   COGNITO_USER_POOL_ID: ap-northeast-2_rrgSddWaU
   COGNITO_CLIENT_ID: 2na00pos469vpv6damoo98i5l1
-  COGNITO_DOMAIN: https://soldesk-dining-350353785437.auth.ap-northeast-2.amazoncognito.com # https:// 필수, 끝에 / 없이
+  COGNITO_DOMAIN: https://sol-dining-350353785437.auth.ap-northeast-2.amazoncognito.com # https:// 필수, 끝에 / 없이

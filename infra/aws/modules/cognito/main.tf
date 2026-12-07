@@ -154,7 +154,7 @@ resource "aws_cognito_user_pool_client" "web" {
 #------------------------------------------------------------------------------
 
 resource "aws_cognito_user_pool_domain" "this" {
-  domain       = "soldesk-dining-${var.aws_account_id}"
+  domain       = "sol-dining-${var.aws_account_id}"
   user_pool_id = aws_cognito_user_pool.this.id
 
   # Classic Hosted UI

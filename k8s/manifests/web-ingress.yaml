@@ -6,7 +6,7 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: soldesk-web
+  name: sol-web
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
@@ -15,6 +15,7 @@ metadata:
     alb.ingress.kubernetes.io/certificate-arn: <ACM 인증서 ARN>
     alb.ingress.kubernetes.io/security-groups: <SOL-alb-SG ID>
     alb.ingress.kubernetes.io/healthcheck-path: /
+    alb.ingress.kubernetes.io/load-balancer-name: SOL-Web-ALB
 spec:
   ingressClassName: alb
   rules:
@@ -25,6 +26,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: soldesk-web
+                name: sol-web
                 port:
                   number: 80

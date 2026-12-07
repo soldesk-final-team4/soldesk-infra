@@ -95,7 +95,7 @@ module "rds" {
   source = "./modules/rds"
 
   # 기본 설정
-  identifier     = "soldesk-mysql"
+  identifier     = "sol-rds-mysql"
   engine_version = "8.4"
   instance_class = "db.t4g.micro"
 
@@ -165,7 +165,7 @@ module "s3" {
   source = "./modules/s3"
 
   # S3 Bucket 기본 설정
-  bucket_name = "soldesk-food-images-${var.aws_account_id}"
+  bucket_name = "sol-food-images-${var.aws_account_id}"
 
   # false : 파일이 남아 있으면 삭제 실패, true : 파일 및 객체 버전까지 삭제
   force_destroy = true
@@ -219,4 +219,6 @@ module "eks" {
 
   vpc_id             = module.network.vpc_id
   private_subnet_ids = values(module.network.private_app_subnet_ids)
+
+  eks_node_security_group_id = module.network.security_group_ids["eks_node"]
 }

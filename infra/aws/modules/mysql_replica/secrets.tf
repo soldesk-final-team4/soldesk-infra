@@ -1,6 +1,6 @@
 # Terraform manages only secret metadata; EC2 initializes the value at runtime.
 resource "aws_secretsmanager_secret" "admin" {
-  name_prefix             = "soldesk/mysql/replica-"
+  name_prefix             = "SOL/mysql/replica-"
   description             = "EC2 MySQL replica root credential (not the RDS master secret)"
   recovery_window_in_days = 7
 
@@ -80,7 +80,7 @@ resource "aws_iam_role_policy_attachment" "replica_ssm" {
 #------------------------------------------------------------------------------
 
 resource "aws_secretsmanager_secret" "replication" {
-  name_prefix             = "soldesk/mysql/repl-link-"
+  name_prefix             = "SOL/mysql/repl-link-"
   description             = "MySQL replication account credential"
   recovery_window_in_days = 7
 
@@ -97,7 +97,7 @@ resource "aws_secretsmanager_secret" "replication" {
 #------------------------------------------------------------------------------
 
 resource "aws_secretsmanager_secret" "replica_app" {
-  name_prefix             = "soldesk/mysql/replica-app-"
+  name_prefix             = "SOL/mysql/replica-app-"
   description             = "WAS application credential for EC2 MySQL"
   recovery_window_in_days = 7
 
