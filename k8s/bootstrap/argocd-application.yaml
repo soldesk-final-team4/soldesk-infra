@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+
+metadata:
+  name: sol-dining
+  namespace: argocd
+
+spec:
+  project: default
+
+  # GitHub Repository 연동
+  source:
+    repoURL: https://github.com/soldesk-final-team4/soldesk-infra.git
+    targetRevision: main
+    path: k8s/manifests
+
+  # 배포 대상 Cluster
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sol-dining
+
+  # GitOps 자동 동기화
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+      allowEmpty: false
+
+    syncOptions:
+      - CreateNamespace=true
+
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
