@@ -20,6 +20,7 @@ module "cluster" {
   enable_cluster_creator_admin_permissions = false
 
   access_entries = {
+
     # GitHub Actions 관리자 권한
     cluster_creator = {
       principal_arn = var.eks_admin_role_arn
@@ -43,7 +44,7 @@ module "cluster" {
 
       policy_associations = {
         view = {
-          policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"
+          policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
 
           access_scope = {
             type = "cluster"
