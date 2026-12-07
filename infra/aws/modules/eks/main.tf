@@ -84,7 +84,7 @@ module "cluster" {
 
       # Node Group 이름
       name            = "${var.cluster_name}-Application-NG"
-      use_name_prefix = false
+      use_name_prefix = true
 
       vpc_security_group_ids = [
         var.eks_node_security_group_id
@@ -92,7 +92,7 @@ module "cluster" {
 
       # Launch Template 이름
       launch_template_name            = "${var.cluster_name}-Application-LT"
-      launch_template_use_name_prefix = false
+      launch_template_use_name_prefix = true
 
       # Worker Node의 Name 태그
       launch_template_tags = {
