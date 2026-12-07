@@ -22,6 +22,11 @@ module "cluster" {
   iam_role_name            = "${var.cluster_name}-Cluster-Role"
   iam_role_use_name_prefix = false
 
+  # 별도 고객 관리형 KMS Key 생성 비활성화
+  create_kms_key           = false
+  encryption_config        = null
+  attach_encryption_policy = false
+
   addons = {
     vpc-cni = {
       before_compute = true
