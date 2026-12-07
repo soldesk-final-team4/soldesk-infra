@@ -8,12 +8,16 @@ set -euo pipefail
 # ==========================================
 
 AWS_REGION="${AWS_REGION:-ap-northeast-2}"
-AWS_PROFILE="${AWS_PROFILE:-default}"
 CLUSTER_NAME="${CLUSTER_NAME:-SOL-EKS}"
 KUBE_CONTEXT="sol-eks"
 
 export AWS_REGION
-export AWS_PROFILE
+
+# 로컬에서는 기존 AWS Profile 사용
+# GitHub Actions에서는 OIDC 인증정보 사용
+if [[ -z "${GITHUB_ACTIONS:-}" ]]; then
+    export AWS_PROFILE="${AWS_PROFILE:-default}"
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -47,10 +51,14 @@ fi
 
 # 2. EKS 접속 설정
 
-aws eks update-kubeconfig \
-  --name "${CLUSTER_NAME}" \
-  --region "${AWS_REGION}" \
-  --alias "${KUBE_CONTEXT}"
+if [[ "${SKIP_UPDATE_KUBECONFIG:-false}" != "true" ]]; then
+
+    aws eks update-kubeconfig \
+      --name "${CLUSTER_NAME}" \
+      --region "${AWS_REGION}" \
+      --alias "${KUBE_CONTEXT}"
+
+fi
 
 # 3. Kubernetes 관리자 권한 확인
 

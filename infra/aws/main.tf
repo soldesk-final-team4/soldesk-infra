@@ -172,4 +172,6 @@ module "eks" {
   eks_node_security_group_id = module.network.security_group_ids["eks_node"]
 
   eks_admin_role_arn = var.eks_admin_role_arn
+
+  bastion_security_group_id = module.network.security_group_ids["bastion"]
 }

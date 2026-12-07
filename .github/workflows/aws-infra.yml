@@ -30,6 +30,7 @@ on:
           - destroy-plan
           - destroy
           - db-init
+          - argocd-init
 
       destroy_target:
         description: "Select destroy target"
@@ -102,6 +103,12 @@ jobs:
           bash -n db/promote-replica.sh
           bash -n db/run-failover.sh
 
+      - name: Validate Argo CD Bootstrap Scripts
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash -n k8s/bootstrap/install-argocd.sh
+          bash -n k8s/bootstrap/run-argocd-bootstrap.sh
+
   # ==========================================
   # CD: Terraform 자동 / 수동 배포 및 삭제
   # ==========================================
@@ -168,6 +175,7 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: SOL-CI-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Terraform Init
         run: |
@@ -277,3 +285,51 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           bash db/run-replication.sh
+
+      # ======================================
+      # Argo CD 자동 설치 도구 준비
+      # ======================================
+
+      - name: Setup Argo CD Bootstrap Tools
+        if: >-
+          ${{
+            success() &&
+            vars.ENABLE_ARGOCD_BOOTSTRAP == 'true' &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              inputs.operation == 'argocd-init'
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          curl -fsSL \
+            https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb \
+            -o /tmp/session-manager-plugin.deb
+
+          sudo dpkg -i /tmp/session-manager-plugin.deb
+
+          session-manager-plugin --version
+
+          kubectl version --client
+          helm version
+
+      # ======================================
+      # Argo CD 자동 설치 및 GitOps 연동
+      # ======================================
+
+      - name: Bootstrap Argo CD
+        if: >-
+          ${{
+            success() &&
+            vars.ENABLE_ARGOCD_BOOTSTRAP == 'true' &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              inputs.operation == 'argocd-init'
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+        run: |
+          bash k8s/bootstrap/run-argocd-bootstrap.sh

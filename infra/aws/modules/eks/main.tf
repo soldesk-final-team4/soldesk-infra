@@ -113,4 +113,16 @@ module "cluster" {
       iam_role_use_name_prefix = false
     }
   }
+
+  # Bastion에서 EKS Private API 접근 허용 (Argo CD 자동설치용)
+  security_group_additional_rules = {
+    ingress_bastion_https = {
+      description              = "EKS API access from Bastion"
+      protocol                 = "tcp"
+      from_port                = 443
+      to_port                  = 443
+      type                     = "ingress"
+      source_security_group_id = var.bastion_security_group_id
+    }
+  }
 }
