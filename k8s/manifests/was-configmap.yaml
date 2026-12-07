@@ -10,13 +10,13 @@ data:
   DEMO_MODE: "false" # AWS에서는 반드시 false
   AWS_REGION: ap-northeast-2
   # S3
-  S3_IMAGE_BUCKET: <이미지 버킷 이름>
+  S3_IMAGE_BUCKET: soldesk-food-images-350353785437
   # DB failover routing (SSM Parameter Store -> Secrets Manager)
   DB_FAILOVER_STATE_PARAMETER: /soldesk/db/failover-state
   DB_SSL_CA: /etc/ssl/certs/rds-global-bundle.pem
   DB_NAME: soldining
   # Cognito
   COGNITO_REGION: ap-northeast-2
-  COGNITO_USER_POOL_ID: <User Pool ID>
-  COGNITO_CLIENT_ID: <App Client ID>
-  COGNITO_DOMAIN: https://<Cognito 도메인> # https:// 필수, 끝에 / 없이
+  COGNITO_USER_POOL_ID: ap-northeast-2_rrgSddWaU
+  COGNITO_CLIENT_ID: 2na00pos469vpv6damoo98i5l1
+  COGNITO_DOMAIN: https://soldesk-dining-350353785437.auth.ap-northeast-2.amazoncognito.com # https:// 필수, 끝에 / 없이
