@@ -128,3 +128,12 @@ output "mysql_replica_app_secret_arn" {
   description = "EC2 MySQL WAS application Secret ARN"
   value       = one(module.mysql_replica[*].app_secret_arn)
 }
+
+#------------------------------------------------------------------------------
+# 역방향 CDC (EC2 → RDS) Secret
+#------------------------------------------------------------------------------
+output "mysql_reverse_replication_secret_arn" {
+  value = one(
+    module.mysql_replica[*].reverse_replication_secret_arn
+  )
+}

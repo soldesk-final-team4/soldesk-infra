@@ -103,7 +103,20 @@ STATUS=$(mysql_local -e 'SHOW REPLICA STATUS\G')
 [[ "$(field Replica_IO_Running)" == No && "$(field Replica_SQL_Running)" == No && "$(field Last_SQL_Errno)" == 0 && "$(field Relay_Source_Log_File)" == "$FILE" && "$(field Exec_Source_Log_Pos)" == "$POS" ]] || fail 'Final replication checkpoint mismatch.'
 printf '%s\n' "$STATUS" > "$BASE/pre-promotion-status.txt"
 printf 'Received/applied source position: %s %s\n' "$FILE" "$POS"
-mysql_local -e 'RESET REPLICA ALL; SET PERSIST super_read_only=OFF; SET PERSIST read_only=OFF;'
+mysql_local -e 'RESET REPLICA ALL;'
+
+# EC2가 쓰기 가능한 Primary로 전환되기 이전 위치
+mysql_local -N -B -e 'SHOW BINARY LOG STATUS;' \
+    > "$BASE/promotion-binlog-position.txt"
+
+test -s "$BASE/promotion-binlog-position.txt"
+
+mysql_local -e '
+    SET PERSIST super_read_only=OFF;
+    SET PERSIST read_only=OFF;
+'
+
+
 [[ -z "$(mysql_local -e 'SHOW REPLICA STATUS\G')" ]] || fail 'Replication channel remains.'
 [[ "$(mysql_local -N -B -e 'SELECT @@read_only,@@super_read_only;')" == $'0\t0' ]] || fail 'Primary not writable.'
 # Check SQL write authorization without committing a change to business data.

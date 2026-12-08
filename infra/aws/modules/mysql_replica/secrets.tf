@@ -42,7 +42,8 @@ resource "aws_iam_role_policy" "secrets" {
         Resource = [
           aws_secretsmanager_secret.admin.arn,
           aws_secretsmanager_secret.replication.arn,
-          aws_secretsmanager_secret.replica_app.arn
+          aws_secretsmanager_secret.replica_app.arn,
+          aws_secretsmanager_secret.reverse_replication.arn
         ]
       },
       {
@@ -104,5 +105,22 @@ resource "aws_secretsmanager_secret" "replica_app" {
   tags = {
     Name    = "${var.name_prefix}-MySQL-Replica-App-Secret"
     Project = "SOL-Dining"
+  }
+}
+
+#------------------------------------------------------------------------------
+# EC2 → RDS Reverse Replication Secret
+# 역방향(EC2 → RDS) CDC를 위한 Secret 생성
+#------------------------------------------------------------------------------
+
+resource "aws_secretsmanager_secret" "reverse_replication" {
+  name_prefix = "SOL/mysql/reverse-repl-"
+
+  description = "EC2 to RDS reverse replication credential"
+
+  recovery_window_in_days = 7
+
+  tags = {
+    Name = "${var.name_prefix}-MySQL-Reverse-Replication-Secret"
   }
 }
