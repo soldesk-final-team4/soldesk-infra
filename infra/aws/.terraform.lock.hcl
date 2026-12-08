@@ -2,8 +2,12 @@
 # Manual edits may be lost in future updates.
 
 provider "registry.terraform.io/hashicorp/archive" {
+<<<<<<< HEAD
   version     = "2.8.1"
   constraints = "~> 2.0"
+=======
+  version = "2.8.1"
+>>>>>>> d7f1e3d
   hashes = [
     "h1:KfIRyazppfpvRKIW5URe4sIVRPPdcbtt4ddkYd1Bw3Y=",
     "zh:03de290604114a89fcd45c2e5bc7787d5a1ebfc5f964fb5989306bea7a4c79ec",
@@ -67,6 +71,7 @@ provider "registry.terraform.io/hashicorp/cloudinit" {
   ]
 }
 
+<<<<<<< HEAD
 provider "registry.terraform.io/hashicorp/kubernetes" {
   version = "3.6.0"
   hashes = [
@@ -87,6 +92,8 @@ provider "registry.terraform.io/hashicorp/kubernetes" {
   ]
 }
 
+=======
+>>>>>>> d7f1e3d
 provider "registry.terraform.io/hashicorp/null" {
   version     = "3.3.2"
   constraints = ">= 3.0.0"

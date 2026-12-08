@@ -6,25 +6,26 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: soldesk-web
+  name: sol-web
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
-    alb.ingress.kubernetes.io/certificate-arn: <ACM 인증서 ARN>
-    alb.ingress.kubernetes.io/security-groups: <SOL-alb-SG ID>
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:ap-northeast-2:350353785437:certificate/a1fcf3b1-85e7-46d8-83bf-1390847ab8d1
+    alb.ingress.kubernetes.io/security-groups: sg-056f5c3085d7cff67
     alb.ingress.kubernetes.io/healthcheck-path: /
+    alb.ingress.kubernetes.io/load-balancer-name: SOL-Web-ALB
 spec:
   ingressClassName: alb
   rules:
-    - host: <서비스 도메인>
+    - host: soldeskdj.store
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: soldesk-web
+                name: sol-web
                 port:
                   number: 80

@@ -54,7 +54,7 @@ resource "aws_iam_role_policy" "cognito_member" {
           "cognito-idp:AdminAddUserToGroup"
         ]
 
-        Resource = var.cognito_user_pool_arn
+        Resource = module.cognito.user_pool_arn
       }
     ]
   })

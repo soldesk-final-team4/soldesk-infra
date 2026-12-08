@@ -1,8 +1,3 @@
-variable "workload_namespace" {
-  description = "Kubernetes namespace for the reservation WEB and WAS"
-  type        = string
-  default     = "food-lab"
-}
 variable "cluster_name" {
   description = "EKS cluster name"
   type        = string
@@ -27,23 +22,18 @@ variable "api_access_cidrs" {
   description = "CIDRs allowed to reach the public Kubernetes API endpoint"
   type        = list(string)
 }
-# -----------------------------------------------------------------------------
-# EKS Cluster
-# -----------------------------------------------------------------------------
 
+variable "eks_node_security_group_id" {
+  description = "Existing EKS node security group for DB connectivity"
+  type        = string
+}
 
+variable "eks_admin_role_arn" {
+  description = "IAM Role ARN for EKS cluster administration"
+  type        = string
+}
 
-
-# -----------------------------------------------------------------------------
-# EKS Network
-# -----------------------------------------------------------------------------
-
-# -----------------------------------------------------------------------------
-# EKS Cluster
-# -----------------------------------------------------------------------------
-
-
-
-# -----------------------------------------------------------------------------
-# EKS Network
-# -----------------------------------------------------------------------------
+variable "bastion_security_group_id" {
+  description = "Bastion security group for EKS API access"
+  type        = string
+}

@@ -126,8 +126,9 @@ resource "aws_cognito_user_pool_client" "web" {
   name         = "${var.name_prefix}-Cognito-WebClient"
   user_pool_id = aws_cognito_user_pool.this.id
 
-  # 브라우저 기반 Public Client
-  generate_secret = false
+  lifecycle {
+    prevent_destroy = true
+  }
 
   # OAuth 2.0 Authorization Code + PKCE
   allowed_oauth_flows_user_pool_client = true
@@ -154,7 +155,7 @@ resource "aws_cognito_user_pool_client" "web" {
 #------------------------------------------------------------------------------
 
 resource "aws_cognito_user_pool_domain" "this" {
-  domain       = "soldesk-dining-${var.aws_account_id}"
+  domain       = "sol-dining-${var.aws_account_id}"
   user_pool_id = aws_cognito_user_pool.this.id
 
   # Classic Hosted UI

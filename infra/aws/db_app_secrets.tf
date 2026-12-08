@@ -4,7 +4,7 @@
 #------------------------------------------------------------------------------
 
 resource "aws_secretsmanager_secret" "primary_app" {
-  name_prefix             = "soldesk/mysql/primary-app-"
+  name_prefix             = "SOL/mysql/primary-app-"
   description             = "WAS application credential for RDS MySQL"
   recovery_window_in_days = 7
 

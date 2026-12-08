@@ -1,3 +1,7 @@
+data "aws_s3_bucket" "food_images" {
+  bucket = "sol-food-images-${var.aws_account_id}"
+}
+
 # =====================================
 # WAS Pod IAM 권한 (EKS Pod Identity)
 # - 기본은 비활성(false). EKS 클러스터, S3 버킷, DB Secret이 준비된 뒤에 켠다.
@@ -27,8 +31,12 @@ module "was_access" {
   source = "./modules/was_access"
 
   name_prefix       = var.name_prefix
-  eks_cluster_name  = var.eks_cluster_name
-  image_bucket_name = module.s3.bucket_name
+  eks_cluster_name  = module.eks.cluster_name
+  image_bucket_name = data.aws_s3_bucket.food_images.id
+
+  # Kubernetes 네이밍 연동
+  namespace            = "sol-dining"
+  service_account_name = "sol-was"
 
   db_failover_state_parameter_arn = aws_ssm_parameter.db_failover_state.arn
 

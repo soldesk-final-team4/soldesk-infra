@@ -1,0 +1,89 @@
+name: AWS Persistent Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Persistent infrastructure operation"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+
+permissions:
+  contents: read
+  id-token: write
+
+defaults:
+  run:
+    working-directory: infra/aws-persistent
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  persistent:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: terraform-aws
+      cancel-in-progress: false
+
+    env:
+      TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
+      TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Terraform Init
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      - name: Terraform Format
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        run: |
+          terraform plan -input=false \
+            -lock-timeout=5m \
+            -out=tfplan
+
+      - name: Protect Persistent Resources
+        run: |
+          set -euo pipefail
+
+          terraform show -json tfplan |
+            jq -e '
+              [
+                .resource_changes[]?
+                | select(.mode == "managed")
+                | select(.change.actions | index("delete") != null)
+              ] | length == 0
+            ' >/dev/null
+
+      - name: Terraform Apply
+        if: inputs.operation == 'apply'
+        run: |
+          terraform apply -input=false \
+            -lock-timeout=5m tfplan

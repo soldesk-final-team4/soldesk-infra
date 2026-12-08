@@ -1,26 +1,26 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: soldesk-was
+  name: sol-was
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: soldesk-was
+      app: sol-was
   template:
     metadata:
       labels:
-        app: soldesk-was
+        app: sol-was
     spec:
-      serviceAccountName: soldesk-was
+      serviceAccountName: sol-was
       containers:
         - name: was
-          image: soldesk-was
+          image: sol-was
           ports:
             - containerPort: 8000
           envFrom:
             - configMapRef:
-                name: soldesk-was-config
+                name: sol-was-config
           readinessProbe:
             httpGet:
               path: /api/ready # DB 연결(SELECT 1)까지 확인
