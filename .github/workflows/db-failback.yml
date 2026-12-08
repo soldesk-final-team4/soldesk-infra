@@ -1,0 +1,97 @@
+name: DB Failback
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Failback operation"
+        required: true
+        type: choice
+        default: status
+        options:
+          - prepare
+          - status
+          - cutover
+
+      confirm_failback:
+        description: "Type PREPARE or FAILBACK"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  failback:
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    concurrency:
+      group: terraform-aws
+      cancel-in-progress: false
+
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+    steps:
+      - name: Confirm Failback Operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONFIRMATION: ${{ inputs.confirm_failback }}
+        run: |
+          case "$OPERATION" in
+            prepare)
+              test "$CONFIRMATION" = "PREPARE"
+              ;;
+            cutover)
+              test "$CONFIRMATION" = "FAILBACK"
+              ;;
+            status)
+              ;;
+            *)
+              exit 1
+              ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Terraform Backend Init
+        run: |
+          terraform -chdir=infra/aws init \
+            -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      - name: Validate Failback Scripts
+        run: |
+          for script in \
+            db/run-failback.sh \
+            db/init-reverse-replication.sh \
+            db/switchback-rds.sh \
+            db/rebuild-replica.sh
+          do
+            test -s "$script"
+            bash -n "$script"
+          done
+
+      - name: Execute Failback
+        env:
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          bash db/run-failback.sh "$OPERATION"
