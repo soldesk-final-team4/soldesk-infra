@@ -1,0 +1,310 @@
+#!/bin/bash
+# Executed on the existing MySQL EC2 via AWS-RunShellScript, as root.
+set -Eeuo pipefail
+umask 077
+: "${AWS_REGION:?}" "${RDS_HOST:?}" "${REPLICA_IP:?}" "${RDS_SECRET_ARN:?}" "${RDS_APP_SECRET_ARN:?}" "${FORWARD_SECRET:?}" "${REVERSE_SECRET:?}" "${MODE:?}" "${RUN_ID:?}"
+BASE=/opt/sol-mysql
+CONTAINER=sol-mysql-replica
+CA=/etc/sol-tls/rds-global-bundle.pem
+MARKER=$BASE/failback-prepare-started
+READY=$BASE/failback-reverse-ready
+FENCED=$BASE/failback-fenced
+fail() { echo "ERROR: $*" >&2; exit 1; }
+[[ "$RDS_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Invalid arguments.'
+python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$REPLICA_IP"
+exec 9>"$BASE/replication.lock"
+flock -n 9 || fail 'Another DB operation is running.'
+[[ -f "$BASE/bootstrap-complete" ]] || fail 'EC2 bootstrap not complete.'
+WORK=$(mktemp -d)
+CTMP=''
+cleanup() {
+    if [[ -n "$CTMP" ]]; then docker exec "$CONTAINER" rm -rf "$CTMP" >/dev/null 2>&1 || true; fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+sm() { aws secretsmanager "$@" --region "$AWS_REGION" --no-cli-pager; }
+local_mysql() { docker exec -i "$CONTAINER" mysql --defaults-extra-file=/run/secrets/mysql-client.cnf "$@"; }
+local_dump() { docker exec "$CONTAINER" mysqldump --defaults-extra-file=/run/secrets/mysql-client.cnf "$@"; }
+local_val() { local_mysql -N -B -e "$1"; }
+setup_rds() {
+    sm get-secret-value --secret-id "$RDS_SECRET_ARN" --query SecretString --output text |
+      python3 -c 'import json,sys; s=json.load(sys.stdin); print("[client]\nuser="+json.dumps(s["username"])+"\npassword="+json.dumps(s["password"]))' > "$WORK/rds.cnf"
+    CTMP=$(docker exec "$CONTAINER" mktemp -d /tmp/sol-failback.XXXXXX)
+    docker cp "$WORK/rds.cnf" "$CONTAINER:$CTMP/rds.cnf"
+    docker exec "$CONTAINER" chmod 600 "$CTMP/rds.cnf"
+}
+rds_mysql() { docker exec -i "$CONTAINER" mysql --defaults-extra-file="$CTMP/rds.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 "$@"; }
+rds_dump() { docker exec "$CONTAINER" mysqldump --defaults-extra-file="$CTMP/rds.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 "$@"; }
+rds_val() { rds_mysql -N -B -e "$1"; }
+field() { awk -v k="$2" '$1 == k ":" {print $2; exit}' <<< "$1"; }
+no_channel() {
+    local fn=$1 result
+    result=$($fn -e 'SHOW REPLICA STATUS\G') || fail 'Cannot inspect replication channel.'
+    [[ -z "$result" ]] || fail 'Unexpected existing replication channel.'
+}
+show_status() {
+    if [[ -z "$1" ]]; then echo '(no replication channel)'; return; fi
+    grep -E '^[[:space:]]*(Source_Host|Source_UUID|Source_User|Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source|Source_Log_File|Read_Source_Log_Pos|Relay_Source_Log_File|Exec_Source_Log_Pos|Last_IO_Errno|Last_SQL_Errno|Replicate_Do_DB|Replicate_Wild_Do_Table|Source_SSL_Allowed|Source_SSL_Verify_Server_Cert):' <<< "$1"
+}
+local_status() {
+    echo '===== EC2 ====='
+    local_mysql -e 'SELECT @@version,@@server_uuid,@@server_id,@@read_only,@@super_read_only,@@log_bin,@@binlog_expire_logs_seconds; SHOW BINARY LOG STATUS;'
+    show_status "$(local_mysql -e 'SHOW REPLICA STATUS\G')"
+    for f in promotion-started primary-promoted replication-complete failback-prepare-started failback-reverse-ready failback-fenced; do
+        if [[ -e "$BASE/$f" ]]; then echo "Marker: $f"; fi
+    done
+}
+primary_guard() {
+    [[ -e "$BASE/promotion-started" && -e "$BASE/primary-promoted" ]] || fail 'No completed promotion marker.'
+    [[ "$(local_val 'SELECT @@server_id,@@read_only,@@super_read_only,@@log_bin;')" == $'2002\t0\t0\t1' ]] || fail 'EC2 is not writable primary.'
+    no_channel local_mysql
+}
+new_cycle_guard() {
+    primary_guard
+    [[ ! -e "$MARKER" && ! -e "$READY" && ! -e "$FENCED" ]] || fail 'Previous failback attempt exists; inspect instead of reseeding.'
+}
+if [[ "$MODE" == guard ]]; then new_cycle_guard; echo 'EC2 primary guard OK'; exit 0; fi
+if [[ "$MODE" == local-status ]]; then local_status; exit 0; fi
+setup_rds
+EC2_UUID=$(local_val 'SELECT @@server_uuid;')
+RDS_UUID=$(rds_val 'SELECT @@server_uuid;')
+[[ -n "$EC2_UUID" && -n "$RDS_UUID" && "$EC2_UUID" != "$RDS_UUID" ]] || fail 'Source and target identity not distinct.'
+[[ "$(local_val 'SELECT @@server_id;')" == 2002 && "$(rds_val 'SELECT @@server_id;')" != 2002 ]] || fail 'Wrong DB server.'
+if [[ "$MODE" == status ]]; then
+    local_status
+    echo '===== RDS ====='
+    rds_mysql -e 'SELECT @@version,@@server_uuid,@@server_id,@@read_only,@@super_read_only,@@log_bin; SHOW BINARY LOG STATUS;'
+    show_status "$(rds_mysql -e 'SHOW REPLICA STATUS\G')"
+    exit 0
+fi
+# Conservative policy for a two-way topology: identical MySQL 8.4 patch versions.
+EC2_VER=$(local_val 'SELECT VERSION();')
+RDS_VER=$(rds_val 'SELECT VERSION();')
+[[ "$EC2_VER" =~ ^8\.4\.[0-9]+ && "$RDS_VER" =~ ^8\.4\.[0-9]+ ]] || fail 'Both databases must use MySQL 8.4.'
+[[ "$(grep -oE '^8\.4\.[0-9]+' <<< "$EC2_VER")" == "$(grep -oE '^8\.4\.[0-9]+' <<< "$RDS_VER")" ]] || fail "Patch version mismatch: EC2=$EC2_VER RDS=$RDS_VER. Do not downgrade a live DB."
+[[ "$(local_val 'SELECT @@log_bin,@@binlog_format;')" == $'1\tROW' && "$(rds_val 'SELECT @@log_bin,@@binlog_format;')" == $'1\tROW' ]] || fail 'Both servers need ROW binlogs.'
+wait_ro() {
+    local expected=$1 i
+    for i in $(seq 1 60); do
+        if [[ "$(rds_val 'SELECT @@read_only;')" == "$expected" ]]; then return; fi
+        sleep 5
+    done
+    fail "RDS read_only=$expected not applied."
+}
+check_schema() {
+    local fn=$1 actual
+    actual=$($fn "SELECT CONCAT(TABLE_NAME, ':', ENGINE) FROM information_schema.tables WHERE TABLE_SCHEMA='soldining' ORDER BY TABLE_NAME;")
+    [[ "$actual" == $'menus:InnoDB\nreservations:InnoDB\nrestaurant_requests:InnoDB\nrestaurants:InnoDB' ]] || fail 'Unexpected business schema or non-InnoDB tables.'
+    [[ "$($fn "SELECT COUNT(DISTINCT TABLE_NAME) FROM information_schema.statistics WHERE TABLE_SCHEMA='soldining' AND INDEX_NAME='PRIMARY';")" == 4 ]] || fail 'Missing primary key; deterministic comparison not supported.'
+    [[ "$($fn "SELECT COUNT(*) FROM information_schema.triggers WHERE TRIGGER_SCHEMA='soldining';")" == 0 && "$($fn "SELECT COUNT(*) FROM information_schema.routines WHERE ROUTINE_SCHEMA='soldining';")" == 0 && "$($fn "SELECT COUNT(*) FROM information_schema.events WHERE EVENT_SCHEMA='soldining';")" == 0 ]] || fail 'Unexpected triggers/routines/events; review dump strategy.'
+}
+read_coord() {
+    local fn=$1 result extra
+    result=$($fn 'SHOW BINARY LOG STATUS;')
+    IFS=$'\t' read -r LOG_FILE LOG_POS extra <<< "$result"
+    [[ "$LOG_FILE" =~ ^[a-zA-Z0-9._-]+$ && "$LOG_POS" =~ ^[0-9]+$ ]] || fail 'Invalid binlog coordinate.'
+}
+wait_pos() {
+    local fn=$1 file=$2 pos=$3 result
+    result=$($fn "SELECT SOURCE_POS_WAIT('$file',$pos,120);")
+    [[ "$result" =~ ^[0-9]+$ ]] || fail "SOURCE_POS_WAIT failed ($result)."
+}
+healthy() {
+    local s=$1 host=$2 uuid=$3 user=$4 lag
+    lag=$(field "$s" Seconds_Behind_Source)
+    [[ $(field "$s" Source_Host) == "$host" && $(field "$s" Source_UUID) == "$uuid" &&
+       $(field "$s" Source_User) == "$user" && $(field "$s" Replica_IO_Running) == Yes &&
+       $(field "$s" Replica_SQL_Running) == Yes && $(field "$s" Last_IO_Errno) == 0 &&
+       $(field "$s" Last_SQL_Errno) == 0 && $(field "$s" Source_SSL_Allowed) == Yes &&
+       $(field "$s" Replicate_Wild_Do_Table) == 'soldining.%' && "$lag" =~ ^[0-9]+$ ]] && (( lag <= 10 ))
+}
+wait_healthy() {
+    local fn=$1 host=$2 uuid=$3 user=$4 s i
+    for i in $(seq 1 60); do
+        s=$($fn -e 'SHOW REPLICA STATUS\G')
+        if healthy "$s" "$host" "$uuid" "$user"; then
+            if [[ "$fn" == local_mysql ]]; then
+                [[ $(field "$s" Source_SSL_Verify_Server_Cert) == Yes && $(field "$s" Replicate_Do_DB) == soldining ]] || fail 'Forward TLS/filter mismatch.'
+            fi
+            show_status "$s"; return
+        fi
+        if (( i % 6 == 0 )); then show_status "$s"; fi
+        sleep 5
+    done
+    show_status "$s"; fail 'Replication did not become healthy.'
+}
+compare_data() {
+    check_schema local_val; check_schema rds_val
+    local args=(--single-transaction --skip-lock-tables --set-gtid-purged=OFF --no-tablespaces --skip-comments --skip-dump-date --compact --skip-triggers --order-by-primary --skip-extended-insert --hex-blob)
+    local_dump "${args[@]}" --no-create-info soldining > "$WORK/ec2-data.sql"
+    rds_dump "${args[@]}" --no-create-info soldining > "$WORK/rds-data.sql"
+    cmp -s "$WORK/ec2-data.sql" "$WORK/rds-data.sql" || fail 'Business row data differs; do not cut over.'
+    local_dump "${args[@]}" --no-data soldining | sed -E 's/AUTO_INCREMENT=[0-9]+ ?//g' > "$WORK/ec2-schema.sql"
+    rds_dump "${args[@]}" --no-data soldining | sed -E 's/AUTO_INCREMENT=[0-9]+ ?//g' > "$WORK/rds-schema.sql"
+    cmp -s "$WORK/ec2-schema.sql" "$WORK/rds-schema.sql" || fail 'Business table definitions differ.'
+    echo 'All four business tables: deterministic row dumps and table definitions match.'
+}
+reverse_guard() {
+    [[ -s "$MARKER" ]] || fail 'Missing seed checkpoint.'
+    [[ "$(rds_val 'SELECT @@read_only;')" == 1 ]] || fail 'RDS is not read-only.'
+    local s
+    s=$(rds_mysql -e 'SHOW REPLICA STATUS\G')
+    [[ $(field "$s" Source_Host) == "$REPLICA_IP" && $(field "$s" Source_User) == soldining_reverse_repl && $(field "$s" Replicate_Wild_Do_Table) == 'soldining.%' ]] || fail 'Reverse channel or filter mismatch.'
+}
+verify_rds_app() {
+    sm get-secret-value --secret-id "$RDS_APP_SECRET_ARN" --query SecretString --output text |
+      python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["username"]=="soldining_app" and s["host"]==sys.argv[1] and s["dbname"]=="soldining" and int(s["port"])==3306; print("[client]\nuser=soldining_app\npassword="+json.dumps(s["password"]))' "$RDS_HOST" > "$WORK/app.cnf"
+    docker cp "$WORK/app.cnf" "$CONTAINER:$CTMP/app.cnf"
+    docker exec "$CONTAINER" chmod 600 "$CTMP/app.cnf"
+    docker exec "$CONTAINER" mysql --defaults-extra-file="$CTMP/app.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 --database=soldining -e 'SELECT COUNT(*) FROM restaurants; START TRANSACTION; UPDATE reservations SET status=status WHERE 1=0; ROLLBACK;' >/dev/null
+    echo 'RDS application Secret, TLS and SQL authorization verified.'
+}
+case "$MODE" in
+review)
+    new_cycle_guard; wait_ro 1
+    no_channel rds_mysql
+    check_schema local_val; check_schema rds_val
+    echo 'Old RDS is isolated; review RDS-only transactions before replacing data.'
+    for fn in local_mysql rds_mysql; do
+        echo "===== $fn ====="
+        "$fn" -e 'SELECT COUNT(*) AS reservations FROM soldining.reservations; SHOW BINARY LOG STATUS;'
+    done
+    if [[ -s "$BASE/pre-promotion-status.txt" ]]; then
+        grep -E '^[[:space:]]*(Relay_Source_Log_File|Exec_Source_Log_Pos):' "$BASE/pre-promotion-status.txt" || true
+    fi
+    ;;
+seed)
+    new_cycle_guard; wait_ro 0
+    no_channel rds_mysql
+    check_schema local_val; check_schema rds_val
+    RUN_DIR="$BASE/failback-runs/$RUN_ID"
+    install -d -m 700 "$RUN_DIR"
+    # Persistent marker BEFORE destructive action: a failed prepare never reseeds blindly.
+    printf '%s\n' "$RUN_ID" > "$MARKER"
+    local_dump --single-transaction --source-data=2 --set-gtid-purged=OFF --no-tablespaces --skip-lock-tables --databases soldining > "$RUN_DIR/ec2-baseline.sql"
+    test -s "$RUN_DIR/ec2-baseline.sql"
+    grep -q '^-- Dump completed on' "$RUN_DIR/ec2-baseline.sql" || fail 'Incomplete EC2 dump.'
+    coord=$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); m=re.findall(r"^-- CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE=\x27([a-zA-Z0-9._-]+)\x27, SOURCE_LOG_POS=(\d+);",s,re.M); assert len(m)==1; print(*m[0])' "$RUN_DIR/ec2-baseline.sql")
+    read -r LOG_FILE LOG_POS <<< "$coord"
+    printf '%s %s\n' "$LOG_FILE" "$LOG_POS" > "$RUN_DIR/baseline-position.txt"
+    echo "Baseline position: $LOG_FILE $LOG_POS"
+    # Keep the old RDS business data as a second backup in addition to the RDS snapshot.
+    rds_dump --single-transaction --set-gtid-purged=OFF --no-tablespaces --skip-lock-tables --databases soldining > "$RUN_DIR/rds-before-restore.sql"
+    grep -q '^-- Dump completed on' "$RUN_DIR/rds-before-restore.sql" || fail 'Incomplete old RDS dump.'
+    # A new 32-byte password per cycle. The exact same value goes to EC2 and RDS.
+    PW="$(openssl rand -hex 14)Aa1!"
+    printf '{"username":"soldining_reverse_repl","password":"%s"}\n' "$PW" > "$WORK/reverse.json"
+    sm put-secret-value --secret-id "$REVERSE_SECRET" --secret-string "file://$WORK/reverse.json" >/dev/null
+    if ! local_mysql >/dev/null 2>"$WORK/sql-error" <<SQL
+SET SESSION sql_log_bin=0;
+USE mysql;
+CREATE USER IF NOT EXISTS 'soldining_reverse_repl'@'%' IDENTIFIED BY '$PW' REQUIRE SSL;
+ALTER USER 'soldining_reverse_repl'@'%' IDENTIFIED BY '$PW' REQUIRE SSL;
+GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'soldining_reverse_repl'@'%';
+SQL
+    then fail 'Reverse replication account setup failed (secret-bearing SQL output suppressed).'; fi
+    # Only the isolated RDS business DB is replaced; EC2 and MySQL system schemas are untouched.
+    rds_mysql -e 'DROP DATABASE soldining;'
+    rds_mysql < "$RUN_DIR/ec2-baseline.sql"
+    check_schema rds_val
+    if ! rds_mysql >/dev/null 2>"$WORK/sql-error" <<SQL
+CALL mysql.rds_set_external_source('$REPLICA_IP',3306,'soldining_reverse_repl','$PW','$LOG_FILE',$LOG_POS,1);
+SQL
+    then fail 'RDS external source setup failed (secret-bearing SQL output suppressed).'; fi
+    unset PW
+    echo 'RDS baseline and external source configured. Replication not yet started.'
+    ;;
+reverse-start)
+    primary_guard; wait_ro 1; reverse_guard
+    [[ "$(cat "$MARKER")" == "$RUN_ID" && ! -e "$READY" ]] || fail 'Unexpected seed run.'
+    s=$(rds_mysql -e 'SHOW REPLICA STATUS\G')
+    [[ $(field "$s" Replica_IO_Running) == No && $(field "$s" Replica_SQL_Running) == No ]] || fail 'Reverse already running; inspect.'
+    rds_mysql -e 'CALL mysql.rds_start_replication;'
+    wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
+    read_coord local_val; wait_pos rds_val "$LOG_FILE" "$LOG_POS"
+    touch "$READY"
+    echo 'Reverse CDC ready (TLS encryption, RDS external-source server certificate verification not enabled).'
+    ;;
+cutover-check)
+    primary_guard; reverse_guard
+    [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Reverse prepare incomplete or cutover already started.'
+    wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
+    # Validate the existing forward credential before beginning maintenance.
+    sm get-secret-value --secret-id "$FORWARD_SECRET" --query SecretString --output text |
+      python3 -c 'import json,sys,re; s=json.load(sys.stdin); assert s["username"]=="soldining_repl" and re.fullmatch(r"[0-9a-f]{28}Aa1!",s["password"])'
+    echo 'Cutover preflight OK.'
+    ;;
+fence-and-drain)
+    primary_guard; reverse_guard
+    [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Invalid cutover stage.'
+    local_mysql -e 'SET PERSIST read_only=ON; SET PERSIST super_read_only=ON;'
+    [[ "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' ]] || fail 'EC2 write fence not confirmed.'
+    [[ "$(local_val 'SELECT COUNT(*) FROM information_schema.innodb_trx;')" == 0 ]] || fail 'EC2 transactions remain.'
+    read_coord local_val
+    FINAL_FILE=$LOG_FILE FINAL_POS=$LOG_POS
+    echo "EC2 final position: $FINAL_FILE $FINAL_POS"
+    wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
+    wait_pos rds_val "$FINAL_FILE" "$FINAL_POS"
+    s=$(rds_mysql -e 'SHOW REPLICA STATUS\G')
+    [[ $(field "$s" Relay_Source_Log_File) == "$FINAL_FILE" && $(field "$s" Exec_Source_Log_Pos) == "$FINAL_POS" && $(field "$s" Last_SQL_Errno) == 0 ]] || fail 'Final reverse checkpoint mismatch.'
+    compare_data
+    read_coord local_val
+    [[ "$LOG_FILE" == "$FINAL_FILE" && "$LOG_POS" == "$FINAL_POS" ]] || fail 'EC2 binlog moved during comparison.'
+    rds_mysql -e 'CALL mysql.rds_stop_replication;'
+    s=$(rds_mysql -e 'SHOW REPLICA STATUS\G')
+    [[ $(field "$s" Replica_IO_Running) == No && $(field "$s" Replica_SQL_Running) == No && $(field "$s" Relay_Source_Log_File) == "$FINAL_FILE" && $(field "$s" Exec_Source_Log_Pos) == "$FINAL_POS" ]] || fail 'Reverse stop/checkpoint not confirmed.'
+    rds_mysql -e 'CALL mysql.rds_reset_external_source;'
+    no_channel rds_mysql
+    printf '%s %s\n' "$FINAL_FILE" "$FINAL_POS" > "$FENCED"
+    echo 'EC2 fenced; reverse CDC drained, compared and removed.'
+    ;;
+forward-start)
+    [[ -s "$FENCED" && "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' ]] || fail 'EC2 is not fenced.'
+    no_channel local_mysql; no_channel rds_mysql
+    wait_ro 0
+    [[ "$(rds_val 'SELECT @@read_only,@@super_read_only;')" == $'0\t0' ]] || fail 'RDS is not writable.'
+    compare_data
+    PW=$(sm get-secret-value --secret-id "$FORWARD_SECRET" --query SecretString --output text |
+      python3 -c 'import json,sys,re; s=json.load(sys.stdin); assert s["username"]=="soldining_repl" and re.fullmatch(r"[0-9a-f]{28}Aa1!",s["password"]); print(s["password"])')
+    # Verify the original forward account and its password without rotating it.
+    printf '[client]\nuser=soldining_repl\npassword="%s"\n' "$PW" > "$WORK/repl.cnf"
+    docker cp "$WORK/repl.cnf" "$CONTAINER:$CTMP/repl.cnf"
+    docker exec "$CONTAINER" chmod 600 "$CTMP/repl.cnf"
+    docker exec "$CONTAINER" mysql --defaults-extra-file="$CTMP/repl.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 -e 'SELECT CURRENT_USER();' >/dev/null
+    verify_rds_app
+    rds_mysql -e "CALL mysql.rds_set_configuration('binlog retention hours',48);"
+    read_coord rds_val
+    echo "Forward start position: $LOG_FILE $LOG_POS"
+    if ! local_mysql >/dev/null 2>"$WORK/sql-error" <<SQL
+CHANGE REPLICATION SOURCE TO SOURCE_HOST='$RDS_HOST', SOURCE_PORT=3306,
+SOURCE_USER='soldining_repl', SOURCE_PASSWORD='$PW', SOURCE_LOG_FILE='$LOG_FILE', SOURCE_LOG_POS=$LOG_POS,
+SOURCE_AUTO_POSITION=0, SOURCE_SSL=1, SOURCE_SSL_CA='$CA', SOURCE_SSL_VERIFY_SERVER_CERT=1,
+SOURCE_CONNECT_RETRY=10, SOURCE_RETRY_COUNT=0;
+START REPLICA;
+SQL
+    then fail 'Forward source configuration failed (secret-bearing SQL output suppressed).'; fi
+    unset PW
+    wait_healthy local_mysql "$RDS_HOST" "$RDS_UUID" soldining_repl
+    wait_pos local_val "$LOG_FILE" "$LOG_POS"
+    echo 'Forward CDC established while application remains fenced.'
+    ;;
+finalize)
+    [[ -s "$FENCED" && -s "$MARKER" && -e "$READY" ]] || fail 'Missing cutover evidence.'
+    [[ "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' && "$(rds_val 'SELECT @@read_only,@@super_read_only;')" == $'0\t0' ]] || fail 'Unexpected database roles.'
+    no_channel rds_mysql
+    wait_healthy local_mysql "$RDS_HOST" "$RDS_UUID" soldining_repl
+    read_coord rds_val; wait_pos local_val "$LOG_FILE" "$LOG_POS"
+    compare_data
+    verify_rds_app
+    # Match the existing init-replication/promote-replica marker format.
+    printf '%s\n' "$RDS_UUID" > "$BASE/replication-complete.new"
+    mv "$BASE/replication-complete.new" "$BASE/replication-complete"
+    ARCHIVE="$BASE/failback-runs/$(cat "$MARKER")/markers-$RUN_ID"
+    install -d -m 700 "$ARCHIVE"
+    for f in promotion-started primary-promoted pre-promotion-status.txt promotion-binlog-position.txt failback-prepare-started failback-reverse-ready failback-fenced; do
+        if [[ -e "$BASE/$f" ]]; then mv "$BASE/$f" "$ARCHIVE/"; fi
+    done
+    echo 'Forward CDC and data validated; promotion markers archived.'
+    ;;
+*) fail 'Unknown remote operation.' ;;
+esac

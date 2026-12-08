@@ -55,6 +55,12 @@ resource "aws_iam_role_policy" "secrets" {
         ]
 
         Resource = var.rds_admin_secret_arn
+      },
+      {
+        Sid      = "VerifyRDSAppSecretForFailback"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.rds_app_secret_arn
       }
     ]
   })

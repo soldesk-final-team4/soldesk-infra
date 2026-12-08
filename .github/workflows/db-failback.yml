@@ -18,6 +18,12 @@ on:
         required: false
         type: string
 
+      rds_data_reviewed:
+        description: "Old RDS-only transactions reconciled; authorize RDS business DB replacement"
+        required: false
+        type: boolean
+        default: false
+
 permissions:
   contents: read
   id-token: write
@@ -79,19 +85,32 @@ jobs:
             -backend-config="bucket=${TF_STATE_BUCKET}"
 
       - name: Validate Failback Scripts
+        working-directory: ${{ github.workspace }}
         run: |
           for script in \
             db/run-failback.sh \
-            db/init-reverse-replication.sh \
-            db/switchback-rds.sh \
-            db/rebuild-replica.sh
+            db/failback-mysql.sh
           do
-            test -s "$script"
-            bash -n "$script"
+            echo "Validating: $script"
+
+            if [[ ! -s "$script" ]]; then
+              echo "ERROR: Script missing or empty: $script"
+              exit 1
+            fi
+
+            if ! bash -n "$script"; then
+              echo "ERROR: Invalid shell syntax: $script"
+              exit 1
+            fi
+
+            echo "SUCCESS: $script"
           done
 
       - name: Execute Failback
+        working-directory: ${{ github.workspace }}
         env:
           OPERATION: ${{ inputs.operation }}
+          CONFIRM_FAILBACK: ${{ inputs.confirm_failback }}
+          RDS_DATA_REVIEWED: ${{ inputs.rds_data_reviewed }}
         run: |
           bash db/run-failback.sh "$OPERATION"

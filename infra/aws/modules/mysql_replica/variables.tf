@@ -58,3 +58,8 @@ variable "rds_admin_secret_arn" {
   description = "RDS administrator Secret ARN for replica initialization"
   type        = string
 }
+
+variable "rds_app_secret_arn" {
+  description = "RDS application Secret ARN for read-only failback credential verification"
+  type        = string
+}

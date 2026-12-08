@@ -154,6 +154,7 @@ module "mysql_replica" {
 
   # RDS Mysql 데이터 복제를 위해 Root Module에서 변수 전달
   rds_admin_secret_arn = module.rds.db_secret_arn
+  rds_app_secret_arn   = aws_secretsmanager_secret.primary_app.arn
 
   # user_data requires completed NAT routing before instance launch.
   depends_on = [module.network]

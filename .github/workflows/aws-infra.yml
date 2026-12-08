@@ -102,6 +102,8 @@ jobs:
           bash -n db/check-failover-state.sh
           bash -n db/promote-replica.sh
           bash -n db/run-failover.sh
+          bash -n db/run-failback.sh
+          bash -n db/failback-mysql.sh
 
       - name: Validate Argo CD Bootstrap Scripts
         working-directory: ${{ github.workspace }}

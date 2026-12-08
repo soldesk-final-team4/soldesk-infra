@@ -69,12 +69,13 @@ def routed_session():
                 Name=FAILOVER_PARAMETER)['Parameter']['Value'])
             state_expires = clock.monotonic() + 5
 
-            if route_state.get('state') not in (
-                'NORMAL',
-                'EC2_PRIMARY',
-                'RECOVERING_RDS'
-            ):
-                raise RuntimeError('Database failover or failback in progress')
+        # Enforce the routing state on every request, including cache hits.
+        if route_state.get('state') not in (
+            'NORMAL',
+            'EC2_PRIMARY',
+            'RECOVERING_RDS'
+        ):
+            raise RuntimeError('Database failover or failback in progress')
 
         arn = route_state['secret_arn']
         if arn != active_secret_arn or Session is None:

@@ -1,0 +1,205 @@
+#!/bin/bash
+# Controller: GitHub Actions runner, from repository root. No DB credentials here.
+set -Eeuo pipefail
+umask 077
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+AWS_REGION=${AWS_REGION:-ap-northeast-2}
+export AWS_REGION
+OP=${1:-status}
+REVIEWED=${RDS_DATA_REVIEWED:-false}
+CONFIRM=${CONFIRM_FAILBACK:-}
+PARAMETER=/soldesk/db/failover-state
+NORMAL_PG=default.mysql8.4
+fail() { echo "ERROR: $*" >&2; exit 1; }
+aws_region() { aws --region "$AWS_REGION" --no-cli-pager "$@"; }
+TF_OUTPUT=$(terraform -chdir=infra/aws output -json)
+out() { jq -er --arg k "$1" '.[$k].value | select(type == "string" and length > 0)' <<< "$TF_OUTPUT"; }
+RDS_ID=$(out rds_instance_id)
+RDS_HOST=$(out rds_address)
+EC2_ID=$(out mysql_replica_instance_id)
+EC2_IP=$(out mysql_replica_private_ip)
+EC2_SG=$(out mysql_replica_security_group_id)
+RDS_APP=$(out rds_app_secret_arn)
+EC2_APP=$(out mysql_replica_app_secret_arn)
+RDS_ADMIN=$(out rds_secret_arn)
+FORWARD_SECRET=$(out mysql_replication_secret_arn)
+REVERSE_SECRET=$(out mysql_reverse_replication_secret_arn)
+QUARANTINE=$(out rds_quarantine_security_group_id)
+RECOVERY=$(out rds_recovery_security_group_id)
+NORMAL_SG=$(jq -er '.security_group_ids.value.rds' <<< "$TF_OUTPUT")
+RECOVERY_PG=$(jq -r '.rds_recovery_parameter_group_name.value // empty' <<< "$TF_OUTPUT")
+[[ "$(out db_failover_state_parameter_name)" == "$PARAMETER" ]] || fail 'Unexpected route parameter.'
+RUN_ID="${GITHUB_RUN_ID:-$(date +%s)}-${GITHUB_RUN_ATTEMPT:-1}"
+[[ "$RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Invalid run ID.'
+state() { aws_region ssm get-parameter --name "$PARAMETER" --query Parameter.Value --output text; }
+expect_state() { jq -e --arg s "$1" --arg a "$2" '.state==$s and .secret_arn==$a' <<< "$(state)" >/dev/null || fail "Expected DB state $1 with correct secret."; }
+set_state() {
+    local value
+    value=$(jq -cn --arg s "$1" --arg a "$2" '{state:$s,secret_arn:$a}')
+    aws_region ssm put-parameter --name "$PARAMETER" --type String --overwrite --value "$value" >/dev/null
+}
+rds_json() { aws_region rds describe-db-instances --db-instance-identifier "$RDS_ID" --query 'DBInstances[0]' --output json; }
+sg_is() { jq -e --arg sg "$1" '.VpcSecurityGroups | length==1 and .[0].VpcSecurityGroupId==$sg and .[0].Status=="active"' >/dev/null; }
+check_rds() {
+    jq -e --arg host "$RDS_HOST" '.Engine=="mysql" and (.EngineVersion|startswith("8.4")) and .Endpoint.Address==$host and .MultiAZ==false and (.PendingModifiedValues|length==0)' <<< "$1" >/dev/null || fail 'Unexpected RDS identity, Multi-AZ or pending modifications.'
+}
+wait_available() {
+    local j i
+    for i in $(seq 1 180); do
+        j=$(rds_json)
+        echo "RDS status: $(jq -r .DBInstanceStatus <<< "$j") ($i/180)"
+        if [[ $(jq -r .DBInstanceStatus <<< "$j") == available ]]; then return; fi
+        sleep 10
+    done
+    fail 'RDS availability wait timed out.'
+}
+wait_config() {
+    local sg=$1 pg=$2 sync=$3 j i p
+    for i in $(seq 1 120); do
+        j=$(rds_json)
+        p=$(jq -r '.DBParameterGroups[0].ParameterApplyStatus' <<< "$j")
+        echo "RDS configuration: $(jq -r .DBInstanceStatus <<< "$j") / $p ($i/120)"
+        if [[ $(jq -r .DBInstanceStatus <<< "$j") == available ]] && sg_is "$sg" <<< "$j" &&
+           jq -e --arg pg "$pg" '.DBParameterGroups | length==1 and .[0].DBParameterGroupName==$pg' <<< "$j" >/dev/null &&
+           [[ "$p" == in-sync || ( "$sync" == allow-reboot && "$p" == pending-reboot ) ]]; then
+            check_rds "$j"; return
+        fi
+        sleep 5
+    done
+    fail 'RDS configuration not confirmed.'
+}
+set_group_ro() {
+    aws_region rds modify-db-parameter-group --db-parameter-group-name "$RECOVERY_PG" \
+      --parameters "ParameterName=read_only,ParameterValue=$1,ApplyMethod=immediate" >/dev/null
+}
+change_config() {
+    local sg=$1 pg=$2 j
+    j=$(rds_json); check_rds "$j"
+    [[ $(jq -r .DBInstanceStatus <<< "$j") == available ]] || fail 'RDS not available.'
+    if ! sg_is "$sg" <<< "$j" || ! jq -e --arg pg "$pg" '.DBParameterGroups | length==1 and .[0].DBParameterGroupName==$pg' <<< "$j" >/dev/null; then
+        aws_region rds modify-db-instance --db-instance-identifier "$RDS_ID" \
+          --vpc-security-group-ids "$sg" --db-parameter-group-name "$pg" --apply-immediately >/dev/null
+    fi
+    wait_config "$sg" "$pg" allow-reboot
+    j=$(rds_json)
+    if [[ $(jq -r '.DBParameterGroups[0].ParameterApplyStatus' <<< "$j") == pending-reboot ]]; then
+        echo 'Rebooting isolated RDS to activate parameter group.'
+        aws_region rds reboot-db-instance --db-instance-identifier "$RDS_ID" >/dev/null
+        aws_region rds wait db-instance-available --db-instance-identifier "$RDS_ID"
+    fi
+    wait_config "$sg" "$pg" in-sync
+}
+check_recovery_sg() {
+    local j
+    j=$(aws_region ec2 describe-security-groups --group-ids "$RECOVERY" --query 'SecurityGroups[0]' --output json)
+    # Exact allowlist: only EC2 replica SG on 3306, no public/other groups.
+    jq -e --arg sg "$EC2_SG" '
+      def valid: length==1 and .[0].IpProtocol=="tcp" and .[0].FromPort==3306 and .[0].ToPort==3306
+       and (.[0].IpRanges|length)==0 and (.[0].Ipv6Ranges|length)==0 and (.[0].PrefixListIds|length)==0
+       and (.[0].UserIdGroupPairs|length)==1 and .[0].UserIdGroupPairs[0].GroupId==$sg;
+      (.IpPermissions|valid) and (.IpPermissionsEgress|valid)' <<< "$j" >/dev/null || fail 'Recovery SG is not isolated as expected.'
+}
+run_remote() {
+    local mode=$1 command params id result status i
+    command=$(printf '#!/bin/bash\nexport AWS_REGION=%q RDS_HOST=%q REPLICA_IP=%q RDS_SECRET_ARN=%q RDS_APP_SECRET_ARN=%q FORWARD_SECRET=%q REVERSE_SECRET=%q MODE=%q RUN_ID=%q\n' \
+      "$AWS_REGION" "$RDS_HOST" "$EC2_IP" "$RDS_ADMIN" "$RDS_APP" "$FORWARD_SECRET" "$REVERSE_SECRET" "$mode" "$RUN_ID"; cat db/failback-mysql.sh)
+    params=$(jq -cn --arg c "$command" '{commands:[$c],executionTimeout:["1800"]}')
+    id=$(aws_region ssm send-command --instance-ids "$EC2_ID" --document-name AWS-RunShellScript \
+      --parameters "$params" --timeout-seconds 120 --query Command.CommandId --output text)
+    echo "SSM command: $id ($mode)"
+    for i in $(seq 1 390); do
+        if result=$(aws_region ssm get-command-invocation --command-id "$id" --instance-id "$EC2_ID" --output json 2>&1); then
+            status=$(jq -r .Status <<< "$result")
+            case "$status" in
+                Success)
+                    jq -r .StandardOutputContent <<< "$result"
+                    jq -e '.ResponseCode==0' <<< "$result" >/dev/null || fail 'Remote command returned error.'
+                    return ;;
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *) jq -r '.StandardOutputContent,.StandardErrorContent' <<< "$result" >&2; fail "Remote $mode failed ($status)." ;;
+            esac
+        elif [[ "$result" != *InvocationDoesNotExist* ]]; then
+            fail 'Cannot retrieve SSM result; inspect command before retry.'
+        fi
+        if (( i % 6 == 0 )); then echo "Waiting for $mode ($i/390)"; fi
+        sleep 5
+    done
+    fail 'SSM wait timed out; remote execution may still be active.'
+}
+trap 'echo "Failback interrupted. Do not rerun blindly; inspect state, RDS, EC2 and SSM command." >&2' ERR
+
+case "$OP" in
+status)
+    state | jq '{state,secret_arn}'
+    j=$(rds_json)
+    jq '{DBInstanceStatus,EngineVersion,MultiAZ,PendingModifiedValues,VpcSecurityGroups,DBParameterGroups}' <<< "$j"
+    if [[ $(jq -r .DBInstanceStatus <<< "$j") == available ]] && { sg_is "$RECOVERY" <<< "$j" || sg_is "$NORMAL_SG" <<< "$j"; }; then
+        run_remote status
+    else
+        run_remote local-status
+    fi
+    ;;
+prepare)
+    [[ "$CONFIRM" == PREPARE ]] || fail 'Type PREPARE.'
+    expect_state EC2_PRIMARY "$EC2_APP"
+    [[ -n "$RECOVERY_PG" ]] || fail 'Recovery parameter group missing in Terraform outputs.'
+    check_recovery_sg
+    run_remote guard
+    j=$(rds_json); check_rds "$j"
+    if [[ "$REVIEWED" == true ]]; then
+        sg_is "$RECOVERY" <<< "$j" && jq -e --arg pg "$RECOVERY_PG" '.DBInstanceStatus=="available" and .DBParameterGroups[0].DBParameterGroupName==$pg and .DBParameterGroups[0].ParameterApplyStatus=="in-sync"' <<< "$j" >/dev/null || fail 'Run prepare with review unchecked first; inspect old RDS before authorizing replacement.'
+    fi
+    if [[ $(jq -r .DBInstanceStatus <<< "$j") == stopped ]]; then
+        sg_is "$QUARANTINE" <<< "$j" || fail 'Stopped RDS not quarantined.'
+        aws_region rds start-db-instance --db-instance-identifier "$RDS_ID" >/dev/null
+        wait_available
+    fi
+    j=$(rds_json); check_rds "$j"
+    sg_is "$QUARANTINE" <<< "$j" || sg_is "$RECOVERY" <<< "$j" || fail 'RDS not isolated.'
+    [[ $(jq -r .DBInstanceStatus <<< "$j") == available ]] || fail 'RDS not available.'
+    # Review phase stays read-only; EC2 remains the only writer.
+    set_group_ro 1
+    change_config "$RECOVERY" "$RECOVERY_PG"
+    run_remote review
+    if [[ "$REVIEWED" != true ]]; then
+        echo 'REVIEW REQUIRED: reconcile any old-RDS-only transactions before replacement.'
+        echo 'Run prepare again with rds_data_reviewed=true only after review. No data was replaced.'
+        exit 0
+    fi
+    SNAPSHOT="sol-failback-$RUN_ID"
+    echo "Creating pre-restore snapshot: $SNAPSHOT"
+    aws_region rds create-db-snapshot --db-instance-identifier "$RDS_ID" --db-snapshot-identifier "$SNAPSHOT" >/dev/null
+    aws_region rds wait db-snapshot-available --db-snapshot-identifier "$SNAPSHOT"
+    echo "Snapshot available: $SNAPSHOT"
+    wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    expect_state EC2_PRIMARY "$EC2_APP"
+    set_group_ro 0
+    run_remote seed
+    set_group_ro 1
+    run_remote reverse-start
+    echo 'Reverse CDC ready. EC2_PRIMARY remains active.'
+    ;;
+cutover)
+    [[ "$CONFIRM" == FAILBACK ]] || fail 'Type FAILBACK.'
+    expect_state EC2_PRIMARY "$EC2_APP"
+    [[ -n "$RECOVERY_PG" ]] || fail 'Missing recovery parameter group.'
+    check_recovery_sg
+    wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    run_remote cutover-check
+    set_state FAILING_BACK "$EC2_APP"
+    # Application cache TTL is 5s; the DB fence also blocks cached/in-flight writers.
+    sleep 7
+    run_remote fence-and-drain
+    # Both databases fenced from application writes until final publication.
+    expect_state FAILING_BACK "$EC2_APP"
+    change_config "$RECOVERY" "$NORMAL_PG"
+    run_remote forward-start
+    # Open only the original normal SG after EC2 is read-only and forward CDC is healthy.
+    change_config "$NORMAL_SG" "$NORMAL_PG"
+    run_remote finalize
+    expect_state FAILING_BACK "$EC2_APP"
+    set_state NORMAL "$RDS_APP"
+    echo 'Failback complete: NORMAL. Verify WAS and a new reservation.'
+    ;;
+*) fail 'Expected prepare, status or cutover.' ;;
+esac
