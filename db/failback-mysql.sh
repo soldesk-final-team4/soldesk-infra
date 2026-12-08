@@ -34,7 +34,15 @@ setup_rds() {
     docker exec "$CONTAINER" chmod 600 "$CTMP/rds.cnf"
 }
 rds_mysql() { docker exec -i "$CONTAINER" mysql --defaults-extra-file="$CTMP/rds.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 "$@"; }
-rds_dump() { docker exec "$CONTAINER" mysqldump --defaults-extra-file="$CTMP/rds.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 "$@"; }
+rds_dump() {
+    docker exec "$CONTAINER" mysqldump \
+        --defaults-extra-file="$CTMP/rds.cnf" \
+        --host="$RDS_HOST" \
+        --port=3306 \
+        --ssl-mode=VERIFY_IDENTITY \
+        --ssl-ca="$CA" \
+        "$@"
+}
 rds_val() { rds_mysql -N -B -e "$1"; }
 field() { awk -v k="$2" '$1 == k ":" {print $2; exit}' <<< "$1"; }
 no_channel() {
