@@ -1,0 +1,35 @@
+---
+- name: Check that secrets are filled in
+  ansible.builtin.assert:
+    that:
+      - slack_webhook_url is defined and 'REPLACE_ME' not in slack_webhook_url
+      - grafana_admin_password is defined and 'REPLACE_ME' not in grafana_admin_password
+      - aws_access_key_id is defined and 'REPLACE_ME' not in aws_access_key_id
+      - aws_secret_access_key is defined and 'REPLACE_ME' not in aws_secret_access_key
+    fail_msg: "inventory/group_vars/monitoring/vault.yml을 먼저 작성한다."
+    quiet: true
+
+- name: Write configuration files
+  ansible.builtin.import_tasks: configure.yml
+
+- name: Start the containers
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    state: present
+    remove_orphans: true
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until each service answers
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    status_code: 200
+  register: monitoring_health
+  until: monitoring_health.status == 200
+  retries: 30
+  delay: 5
+  loop:
+    - http://127.0.0.1:9090/-/ready
+    - http://127.0.0.1:9093/-/ready
+    - "http://{{ monitoring_grafana_bind_address }}:3000/api/health"

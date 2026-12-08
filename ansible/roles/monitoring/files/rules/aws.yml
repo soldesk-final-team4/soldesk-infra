@@ -1,0 +1,59 @@
+# CloudWatch 지표는 5분 단위로 가져오므로 알림이 몇 분 늦다.
+groups:
+  - name: aws
+    rules:
+      - alert: AwsAlbUnhealthyTarget
+        expr: aws_applicationelb_un_healthy_host_count_maximum > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ALB 비정상 대상 {{ $value }}개 ({{ $labels.dimension_TargetGroup }})"
+
+      - alert: AwsAlbTarget5xx
+        expr: aws_applicationelb_httpcode_target_5_xx_count_sum > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "대상 5xx 응답이 5분에 {{ $value }}건 ({{ $labels.dimension_LoadBalancer }})"
+
+      - alert: AwsRdsCpuHigh
+        expr: aws_rds_cpuutilization_average > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RDS {{ $labels.dimension_DBInstanceIdentifier }} CPU {{ $value | humanize }}%"
+
+      - alert: AwsRdsFreeStorageLow
+        expr: aws_rds_free_storage_space_average < 2 * 1024 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RDS {{ $labels.dimension_DBInstanceIdentifier }} 남은 저장공간 {{ $value | humanize1024 }}B"
+
+      - alert: AwsEc2StatusCheckFailed
+        expr: aws_ec2_status_check_failed_maximum > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "EC2 상태 검사 실패: {{ $labels.tag_Name }} ({{ $labels.dimension_InstanceId }})"
+
+      - alert: AwsEc2CpuHigh
+        expr: aws_ec2_cpuutilization_average > 80
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "EC2 {{ $labels.tag_Name }} ({{ $labels.dimension_InstanceId }}) CPU {{ $value | humanize }}%"
+
+      - alert: AwsNatPortAllocationError
+        expr: aws_natgateway_error_port_allocation_sum > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NAT Gateway 포트 할당 실패 ({{ $labels.dimension_NatGatewayId }})"

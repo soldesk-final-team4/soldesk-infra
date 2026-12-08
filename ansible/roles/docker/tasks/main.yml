@@ -1,0 +1,63 @@
+---
+# AWS API 서명은 시각이 5분 넘게 틀리면 거부된다. VM은 일시중지 후 시각이 밀리기 쉽다.
+- name: Install chrony
+  ansible.builtin.package:
+    name: chrony
+    state: present
+
+- name: Enable time synchronization
+  ansible.builtin.service:
+    name: "{{ 'chronyd' if ansible_facts['os_family'] == 'RedHat' else 'chrony' }}"
+    state: started
+    enabled: true
+
+- name: Add the Docker repository (RHEL family)
+  ansible.builtin.get_url:
+    url: >-
+      https://download.docker.com/linux/{{
+      {'Rocky': 'rocky', 'RedHat': 'rhel'}.get(ansible_facts['distribution'], 'centos')
+      }}/docker-ce.repo
+    dest: /etc/yum.repos.d/docker-ce.repo
+    mode: "0644"
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Add the Docker repository (Debian family)
+  when: ansible_facts['os_family'] == 'Debian'
+  block:
+    - name: Install repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - python3-debian
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Register the apt source
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+        suites: "{{ ansible_facts['distribution_release'] }}"
+        components: stable
+        signed_by: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+
+- name: Install Docker Engine and the Compose plugin (Debian family)
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 0
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Install Docker Engine and the Compose plugin (RHEL family)
+  ansible.builtin.dnf:
+    name: "{{ docker_packages }}"
+    state: present
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true

@@ -1,0 +1,30 @@
+---
+- name: Recreate prometheus
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services: [prometheus]
+    recreate: always
+
+- name: Recreate alertmanager
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services: [alertmanager]
+    recreate: always
+
+- name: Recreate blackbox
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services: [blackbox]
+    recreate: always
+
+- name: Recreate yace
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services: [yace]
+    recreate: always
+
+- name: Recreate grafana
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    services: [grafana]
+    recreate: always

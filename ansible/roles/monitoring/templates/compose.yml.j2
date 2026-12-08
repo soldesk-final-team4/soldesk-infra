@@ -1,0 +1,86 @@
+# Ansible이 관리한다. 직접 고치지 않는다.
+name: monitoring
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  prometheus:
+    <<: *defaults
+    image: {{ monitoring_prometheus_image }}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time={{ monitoring_prometheus_retention }}
+    volumes:
+      - ./prometheus:/etc/prometheus:ro,z
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090" # 인증이 없으므로 VM 안에서만 접근
+
+  alertmanager:
+    <<: *defaults
+    image: {{ monitoring_alertmanager_image }}
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro,z
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+
+  grafana:
+    <<: *defaults
+    image: {{ monitoring_grafana_image }}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /etc/grafana/secrets/admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro,z
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro,z
+      - ./grafana/secrets:/etc/grafana/secrets:ro,z
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "{{ monitoring_grafana_bind_address }}:3000:3000"
+
+  blackbox:
+    <<: *defaults
+    image: {{ monitoring_blackbox_image }}
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./blackbox:/etc/blackbox_exporter:ro,z
+
+  yace:
+    <<: *defaults
+    image: {{ monitoring_yace_image }}
+    command:
+      - --config.file=/etc/yace/config.yml
+      - --scraping-interval={{ monitoring_cloudwatch_scraping_interval }}
+      - --disable-account-alias-lookup
+    env_file:
+      - ./secrets/aws.env
+    volumes:
+      - ./yace:/etc/yace:ro,z
+
+  node-exporter:
+    <<: *defaults
+    image: {{ monitoring_node_exporter_image }}
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address={{ monitoring_host_ip }}:9100
+    volumes:
+      - /:/host:ro,rslave
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

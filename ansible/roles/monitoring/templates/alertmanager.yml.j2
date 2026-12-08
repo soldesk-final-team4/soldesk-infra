@@ -1,0 +1,21 @@
+# Ansible이 관리한다. 직접 고치지 않는다.
+route:
+  receiver: slack
+  group_by: [alertname, cloud]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: slack
+    slack_configs:
+      - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
+        channel: "{{ slack_channel }}"
+        send_resolved: true
+{% raw %}
+        color: '{{ if eq .Status "resolved" }}good{{ else if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}'
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.cloud }})'
+        text: |-
+          {{ range .Alerts }}• {{ .Annotations.summary }}
+          {{ end }}
+{% endraw %}

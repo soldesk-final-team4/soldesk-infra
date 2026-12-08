@@ -1,0 +1,114 @@
+---
+- name: Create directories
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - prometheus
+    - prometheus/rules
+    - alertmanager
+    - blackbox
+    - yace
+    - grafana/provisioning/datasources
+    - grafana/provisioning/dashboards
+    - grafana/dashboards
+
+# 컨테이너가 root가 아닌 UID로 실행되므로 Secret 파일 소유자를 맞춘다.
+- name: Create secret directories
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/{{ item.path }}"
+    state: directory
+    owner: "{{ item.uid }}"
+    group: "{{ item.uid }}"
+    mode: "0500"
+  loop:
+    - { path: alertmanager/secrets, uid: "65534" }
+    - { path: grafana/secrets, uid: "472" }
+    - { path: secrets, uid: "0" }
+
+- name: Write the Slack webhook
+  ansible.builtin.copy:
+    content: "{{ slack_webhook_url }}"
+    dest: "{{ monitoring_dir }}/alertmanager/secrets/slack_webhook_url"
+    owner: "65534"
+    group: "65534"
+    mode: "0400"
+  no_log: true
+  notify: Recreate alertmanager
+
+- name: Write the Grafana admin password
+  ansible.builtin.copy:
+    content: "{{ grafana_admin_password }}"
+    dest: "{{ monitoring_dir }}/grafana/secrets/admin_password"
+    owner: "472"
+    group: "472"
+    mode: "0400"
+  no_log: true
+
+- name: Write AWS credentials for the CloudWatch exporter
+  ansible.builtin.template:
+    src: aws.env.j2
+    dest: "{{ monitoring_dir }}/secrets/aws.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Recreate yace
+
+- name: Write the Compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ monitoring_dir }}/compose.yml"
+    mode: "0644"
+
+- name: Write the Prometheus configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ monitoring_dir }}/prometheus/prometheus.yml"
+    mode: "0644"
+  notify: Recreate prometheus
+
+- name: Copy alert rules
+  ansible.builtin.copy:
+    src: rules/
+    dest: "{{ monitoring_dir }}/prometheus/rules/"
+    mode: "0644"
+  notify: Recreate prometheus
+
+- name: Write the Alertmanager configuration
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ monitoring_dir }}/alertmanager/alertmanager.yml"
+    mode: "0644"
+  notify: Recreate alertmanager
+
+- name: Write the blackbox exporter configuration
+  ansible.builtin.template:
+    src: blackbox.yml.j2
+    dest: "{{ monitoring_dir }}/blackbox/config.yml"
+    mode: "0644"
+  notify: Recreate blackbox
+
+- name: Write the CloudWatch exporter configuration
+  ansible.builtin.template:
+    src: yace.yml.j2
+    dest: "{{ monitoring_dir }}/yace/config.yml"
+    mode: "0644"
+  notify: Recreate yace
+
+- name: Write Grafana provisioning files
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ monitoring_dir }}/grafana/provisioning/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: grafana-datasource.yml.j2, dest: datasources/prometheus.yml }
+    - { src: grafana-dashboards.yml.j2, dest: dashboards/sol.yml }
+  notify: Recreate grafana
+
+- name: Copy Grafana dashboards
+  ansible.builtin.copy:
+    src: dashboards/
+    dest: "{{ monitoring_dir }}/grafana/dashboards/"
+    mode: "0644"

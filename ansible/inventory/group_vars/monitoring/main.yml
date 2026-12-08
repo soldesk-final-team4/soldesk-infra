@@ -1,0 +1,16 @@
+---
+monitoring_host_ip: 10.30.10.10
+aws_region: ap-northeast-2
+
+# HTTP 상태 확인 대상
+website_probe_targets:
+  - https://soldeskdj.store/
+  - https://soldeskdj.store/api/ready # DB 연결까지 확인
+
+slack_channel: "#sol-alerts"
+
+# Secret은 vault.yml에 둔다 (vault.yml.example 참고)
+slack_webhook_url: "{{ vault_slack_webhook_url }}"
+grafana_admin_password: "{{ vault_grafana_admin_password }}"
+aws_access_key_id: "{{ vault_aws_access_key_id }}"
+aws_secret_access_key: "{{ vault_aws_secret_access_key }}"
