@@ -107,6 +107,7 @@ module "rds" {
     module.network.private_db_subnet_ids
   )
 
+  multi_az              = true
   availability_zone     = "ap-northeast-2a"
   rds_security_group_id = module.network.security_group_ids["rds"]
 
