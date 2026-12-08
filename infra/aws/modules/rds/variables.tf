@@ -56,6 +56,11 @@ variable "rds_security_group_id" {
   type        = string
 }
 
+variable "multi_az" {
+  description = "RDS MySQL Multi-AZ 배포 활성화 여부"
+  type        = bool
+  default     = false
+}
 
 #------------------------------------------------------------------------------
 # 스토리지 설정
