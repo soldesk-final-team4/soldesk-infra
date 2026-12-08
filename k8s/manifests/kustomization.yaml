@@ -4,6 +4,7 @@ kind: Kustomization
 namespace: sol-dining
 
 resources:
+  - web-ingress.yaml
   - namespace.yaml
   - web-deployment.yaml
   - web-service.yaml
