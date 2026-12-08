@@ -48,8 +48,34 @@ app_mysql() {
 }
 app_mysql -e 'SELECT COUNT(*) FROM restaurants;' >/dev/null
 if [[ "$MODE" == preflight ]]; then
+
+    STATUS=$(mysql_local -e 'SHOW REPLICA STATUS\G')
+
+    [[ "$(field Replica_IO_Running)" == Yes ]] ||
+        fail 'Replica IO thread is not running.'
+
+    [[ "$(field Replica_SQL_Running)" == Yes ]] ||
+        fail 'Replica SQL thread is not running.'
+
+    [[ "$(field Last_IO_Errno)" == 0 ]] ||
+        fail 'Replication IO error detected.'
+
+    [[ "$(field Last_SQL_Errno)" == 0 ]] ||
+        fail 'Replication SQL error detected.'
+
+    LAG=$(field Seconds_Behind_Source)
+
+    [[ "$LAG" =~ ^[0-9]+$ ]] ||
+        fail 'Replication lag is unknown.'
+
+    (( LAG <= 5 )) ||
+        fail "Replication lag too high: $LAG seconds."
+
+    echo "Replication lag: $LAG seconds"
     echo 'Replica preflight SUCCESS'
+
     exit 0
+
 fi
 
 # The caller must have verified that RDS is quarantined AND stopped.
