@@ -66,7 +66,7 @@ variable "cognito_callback_urls" {
   type        = list(string)
 
   default = [
-    "http://localhost:8080/",
     "https://soldeskdj.store/" #    "https://YOUR_SERVICE_DOMAIN/"
+    #"http://localhost:8080/"
   ]
 }
