@@ -1,16 +1,27 @@
-# ALB는 Argo CD가 배포한 Ingress를 통해 Controller가 관리한다.
+#------------------------------------------------------------------------------
+# AWS Load Balancer 조회
+#------------------------------------------------------------------------------
+# AWS Load Balancer Controller가 생성한 ALB를 이름으로 조회한다.
+
 data "aws_lb" "web" {
   name = "SOL-Web-ALB"
 }
 
+#------------------------------------------------------------------------------
+# Variables
+#------------------------------------------------------------------------------
+
 variable "evaluate_target_health" {
-  description = "현재 Route 53 별칭의 EvaluateTargetHealth 값"
+  description = "Route 53 Alias Target Health Evaluation"
   type        = bool
   nullable    = false
   default     = true
 }
 
-# 서비스 루트 도메인의 기존 A 별칭을 관리한다.
+#------------------------------------------------------------------------------
+# Route 53 - WEB 서비스 도메인
+#------------------------------------------------------------------------------
+
 resource "aws_route53_record" "web" {
   zone_id = "Z021108911LKYR6GOH71L"
   name    = "soldeskdj.store"
@@ -26,8 +37,3 @@ resource "aws_route53_record" "web" {
     prevent_destroy = true
   }
 }
-
-#import {
-#  to = aws_route53_record.web
-#  id = "Z021108911LKYR6GOH71L_soldeskdj.store_A"
-#}
