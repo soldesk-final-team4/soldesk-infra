@@ -69,8 +69,39 @@ wait_config() {
     fail 'RDS configuration not confirmed.'
 }
 set_group_ro() {
-    aws_region rds modify-db-parameter-group --db-parameter-group-name "$RECOVERY_PG" \
-      --parameters "ParameterName=read_only,ParameterValue=$1,ApplyMethod=immediate" >/dev/null
+    local expected=$1
+    local result i
+
+    for i in $(seq 1 30); do
+
+        echo "Setting RDS read_only=$expected ($i/30)"
+
+        if result=$(aws_region rds modify-db-parameter-group \
+            --db-parameter-group-name "$RECOVERY_PG" \
+            --parameters \
+            "ParameterName=read_only,ParameterValue=$expected,ApplyMethod=immediate" \
+            2>&1); then
+
+            echo "Parameter modification accepted."
+            return 0
+
+        fi
+
+        if [[ "$result" == *InvalidDBParameterGroupState* ]]; then
+
+            echo "Parameter group is busy. Retrying in 10 seconds..."
+            sleep 10
+
+        else
+
+            echo "$result" >&2
+            fail "Failed to modify recovery parameter group."
+
+        fi
+
+    done
+
+    fail "Parameter group modification retry limit exceeded."
 }
 change_config() {
     local sg=$1 pg=$2 j
@@ -174,8 +205,11 @@ prepare)
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     expect_state EC2_PRIMARY "$EC2_APP"
     set_group_ro 0
+    wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     run_remote seed
+    wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     set_group_ro 1
+    wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     run_remote reverse-start
     echo 'Reverse CDC ready. EC2_PRIMARY remains active.'
     ;;
@@ -201,5 +235,22 @@ cutover)
     set_state NORMAL "$RDS_APP"
     echo 'Failback complete: NORMAL. Verify WAS and a new reservation.'
     ;;
+resume-reverse)
+    [[ "$CONFIRM" =~ ^[0-9]+-[0-9]+$ ]] ||
+        fail 'Enter the original seed run ID.'
+    expect_state EC2_PRIMARY "$EC2_APP"
+    [[ -n "$RECOVERY_PG" ]] ||
+        fail 'Missing recovery parameter group.'
+    check_recovery_sg
+    wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    # 기존 seed 실행 ID 재사용
+    RUN_ID="$CONFIRM"
+    echo "Resuming reverse CDC from seed run: $RUN_ID"
+    set_group_ro 1
+    wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    expect_state EC2_PRIMARY "$EC2_APP"
+    run_remote reverse-start
+    echo 'Reverse CDC ready. EC2_PRIMARY remains active.'
+    ;;    
 *) fail 'Expected prepare, status or cutover.' ;;
 esac

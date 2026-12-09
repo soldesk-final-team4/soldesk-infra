@@ -11,10 +11,11 @@ on:
         options:
           - prepare
           - status
+          - resume-reverse
           - cutover
 
       confirm_failback:
-        description: "Type PREPARE or FAILBACK"
+        description: "Type PREPARE, FAILBACK or original seed run ID"
         required: false
         type: string
 
@@ -58,6 +59,9 @@ jobs:
             cutover)
               test "$CONFIRMATION" = "FAILBACK"
               ;;
+            resume-reverse)
+              [[ "$CONFIRMATION" =~ ^[0-9]+-[0-9]+$ ]]
+              ;;              
             status)
               ;;
             *)

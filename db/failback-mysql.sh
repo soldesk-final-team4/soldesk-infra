@@ -227,6 +227,32 @@ reverse-start)
     [[ "$(cat "$MARKER")" == "$RUN_ID" && ! -e "$READY" ]] || fail 'Unexpected seed run.'
     s=$(rds_mysql -e 'SHOW REPLICA STATUS\G')
     [[ $(field "$s" Replica_IO_Running) == No && $(field "$s" Replica_SQL_Running) == No ]] || fail 'Reverse already running; inspect.'
+    [[ ! -e "$FENCED" ]] ||
+        fail 'Cutover already started.'
+    SEED_DIR="$BASE/failback-runs/$RUN_ID"
+    test -s "$SEED_DIR/baseline-position.txt" ||
+        fail 'Missing baseline position.'
+    grep -q '^-- Dump completed on' \
+        "$SEED_DIR/ec2-baseline.sql" ||
+        fail 'Incomplete EC2 dump.'
+    grep -q '^-- Dump completed on' \
+        "$SEED_DIR/rds-before-restore.sql" ||
+        fail 'Incomplete RDS backup.'
+    read -r BASE_FILE BASE_POS \
+        < "$SEED_DIR/baseline-position.txt"
+    [[ "$BASE_FILE" =~ ^[a-zA-Z0-9._-]+$ &&
+    "$BASE_POS" =~ ^[0-9]+$ ]] ||
+        fail 'Invalid baseline coordinate.'
+    [[ $(field "$s" Source_Log_File) == "$BASE_FILE" &&
+    $(field "$s" Read_Source_Log_Pos) == "$BASE_POS" &&
+    $(field "$s" Relay_Source_Log_File) == "$BASE_FILE" &&
+    $(field "$s" Exec_Source_Log_Pos) == "$BASE_POS" ]] ||
+        fail 'Seed coordinate mismatch.'
+    local_mysql -N -B -e 'SHOW BINARY LOGS;' |
+        awk -v f="$BASE_FILE" -v p="$BASE_POS" \
+        '$1==f && $2>=p {found=1} END {exit !found}' ||
+        fail 'Source binlog unavailable.'
+    echo "Seed checkpoint verified: $BASE_FILE $BASE_POS"    
     rds_mysql -e 'CALL mysql.rds_start_replication;'
     wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
     read_coord local_val; wait_pos rds_val "$LOG_FILE" "$LOG_POS"
