@@ -39,12 +39,12 @@ resource "aws_iam_role_policy" "persistent_state" {
   }
 }
 
-import {
-  to = aws_iam_role_policy.controller
-  id = "${local.deploy_role}:${var.controller_policy.name}"
-}
+#import {
+#  to = aws_iam_role_policy.controller
+#  id = "${local.deploy_role}:${var.controller_policy.name}"
+#}
 
-import {
-  to = aws_iam_role_policy.persistent_state
-  id = "${local.deploy_role}:${var.persistent_state_policy.name}"
-}
+#import {
+#  to = aws_iam_role_policy.persistent_state
+#  id = "${local.deploy_role}:${var.persistent_state_policy.name}"
+#}

@@ -7,6 +7,7 @@ variable "evaluate_target_health" {
   description = "현재 Route 53 별칭의 EvaluateTargetHealth 값"
   type        = bool
   nullable    = false
+  default     = true
 }
 
 # 서비스 루트 도메인의 기존 A 별칭을 관리한다.
@@ -26,7 +27,7 @@ resource "aws_route53_record" "web" {
   }
 }
 
-import {
-  to = aws_route53_record.web
-  id = "Z021108911LKYR6GOH71L_soldeskdj.store_A"
-}
+#import {
+#  to = aws_route53_record.web
+#  id = "Z021108911LKYR6GOH71L_soldeskdj.store_A"
+#}

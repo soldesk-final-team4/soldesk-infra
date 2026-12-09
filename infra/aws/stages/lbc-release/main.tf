@@ -42,7 +42,7 @@ resource "helm_release" "lbc" {
 }
 
 # 기존 Helm 릴리스를 Terraform 상태에 연결한다.
-import {
-  to = helm_release.lbc
-  id = "kube-system/aws-load-balancer-controller"
-}
+#import {
+#  to = helm_release.lbc
+#  id = "kube-system/aws-load-balancer-controller"
+#}
