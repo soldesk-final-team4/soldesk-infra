@@ -141,15 +141,118 @@ wait_healthy() {
     done
     show_status "$s"; fail 'Replication did not become healthy.'
 }
+# Normalize equivalent MySQL DDL representations.
+normalize_schema() {
+    sed -E \
+      -e 's/AUTO_INCREMENT=[0-9]+ ?//g' \
+      -e 's/^([[:space:]]*`[^`]+`[[:space:]]+(varchar\([0-9]+\)|text)[[:space:]]+)CHARACTER SET utf8mb4 (COLLATE utf8mb4_unicode_ci)/\1\3/'
+}
+
 compare_data() {
-    check_schema local_val; check_schema rds_val
-    local args=(--single-transaction --skip-lock-tables --set-gtid-purged=OFF --no-tablespaces --skip-comments --skip-dump-date --compact --skip-triggers --order-by-primary --skip-extended-insert --hex-blob)
-    local_dump "${args[@]}" --no-create-info soldining > "$WORK/ec2-data.sql"
-    rds_dump "${args[@]}" --no-create-info soldining > "$WORK/rds-data.sql"
-    cmp -s "$WORK/ec2-data.sql" "$WORK/rds-data.sql" || fail 'Business row data differs; do not cut over.'
-    local_dump "${args[@]}" --no-data soldining | sed -E 's/AUTO_INCREMENT=[0-9]+ ?//g' > "$WORK/ec2-schema.sql"
-    rds_dump "${args[@]}" --no-data soldining | sed -E 's/AUTO_INCREMENT=[0-9]+ ?//g' > "$WORK/rds-schema.sql"
-    cmp -s "$WORK/ec2-schema.sql" "$WORK/rds-schema.sql" || fail 'Business table definitions differ.'
+    check_schema local_val
+    check_schema rds_val
+
+    local args=(
+        --default-character-set=utf8mb4
+        --single-transaction
+        --skip-lock-tables
+        --set-gtid-purged=OFF
+        --no-tablespaces
+        --skip-comments
+        --skip-dump-date
+        --compact
+        --skip-triggers
+        --order-by-primary
+        --skip-extended-insert
+        --hex-blob
+    )
+
+    # --------------------------------------------------
+    # 1. Compare actual business row data
+    # --------------------------------------------------
+    echo 'Comparing business row data...'
+
+    local_dump "${args[@]}" \
+      --no-create-info soldining \
+      > "$WORK/ec2-data.sql"
+
+    rds_dump "${args[@]}" \
+      --no-create-info soldining \
+      > "$WORK/rds-data.sql"
+
+    if ! cmp -s "$WORK/ec2-data.sql" "$WORK/rds-data.sql"; then
+        fail 'Business row data differs; do not cut over.'
+    fi
+
+    echo 'Business row data matches.'
+
+    # --------------------------------------------------
+    # 2. Compare actual column metadata
+    # --------------------------------------------------
+    echo 'Comparing column metadata...'
+
+    local column_sql="
+        SELECT
+            TABLE_NAME,
+            ORDINAL_POSITION,
+            COLUMN_NAME,
+            COLUMN_TYPE,
+            IS_NULLABLE,
+            COLUMN_DEFAULT,
+            CHARACTER_SET_NAME,
+            COLLATION_NAME,
+            EXTRA,
+            HEX(COLUMN_COMMENT)
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = 'soldining'
+        ORDER BY TABLE_NAME, ORDINAL_POSITION;
+    "
+
+    local_mysql --default-character-set=utf8mb4 \
+      -N -B -e "$column_sql" \
+      > "$WORK/ec2-columns.tsv"
+
+    rds_mysql --default-character-set=utf8mb4 \
+      -N -B -e "$column_sql" \
+      > "$WORK/rds-columns.tsv"
+
+    if ! cmp -s "$WORK/ec2-columns.tsv" "$WORK/rds-columns.tsv"; then
+        echo '===== COLUMN METADATA DIFFERENCE ====='
+
+        diff -u \
+          "$WORK/ec2-columns.tsv" \
+          "$WORK/rds-columns.tsv" || true
+
+        fail 'Business column metadata differs.'
+    fi
+
+    echo 'Column metadata matches.'
+
+    # --------------------------------------------------
+    # 3. Compare normalized table definitions
+    # --------------------------------------------------
+    echo 'Comparing normalized table definitions...'
+
+    local_dump "${args[@]}" \
+      --no-data soldining |
+      normalize_schema > "$WORK/ec2-schema.sql"
+
+    rds_dump "${args[@]}" \
+      --no-data soldining |
+      normalize_schema > "$WORK/rds-schema.sql"
+
+    if ! cmp -s "$WORK/ec2-schema.sql" "$WORK/rds-schema.sql"; then
+        echo '===== SCHEMA DIFFERENCE ====='
+
+        diff -u \
+          "$WORK/ec2-schema.sql" \
+          "$WORK/rds-schema.sql" || true
+
+        fail 'Business table definitions differ.'
+    fi
+
+    echo 'Normalized table definitions match.'
+
     echo 'All four business tables: deterministic row dumps and table definitions match.'
 }
 reverse_guard() {
