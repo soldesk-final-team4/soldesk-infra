@@ -8,6 +8,7 @@ metadata:
   name: sol-was-config
 data:
   DEMO_MODE: "false" # AWS에서는 반드시 false
+  CDN_IMAGE_ENABLED: "true" # CloudFront 이미지 직접 조회 활성화
   AWS_REGION: ap-northeast-2
   # S3
   S3_IMAGE_BUCKET: sol-food-images-350353785437
