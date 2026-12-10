@@ -69,7 +69,7 @@ resource "aws_db_instance" "this" {
   # 유지보수 설정
   #----------------------------------------------------------------------------
   maintenance_window         = "sun:19:00-sun:19:30"
-  auto_minor_version_upgrade = true
+  auto_minor_version_upgrade = false
   apply_immediately          = false
 
 

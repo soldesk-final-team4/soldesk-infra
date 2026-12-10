@@ -10,7 +10,7 @@ variable "identifier" {
 variable "engine_version" {
   description = "MySQL 엔진 버전"
   type        = string
-  default     = "8.4"
+  default     = "8.4.13"
 }
 
 variable "instance_class" {
