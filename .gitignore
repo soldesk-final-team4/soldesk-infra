@@ -51,3 +51,6 @@ was/.local/
 
 # AWS credentials
 .aws/
+
+# Onpremise deployment
+deploy.yml
