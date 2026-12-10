@@ -20,6 +20,7 @@ import jwt
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 24 * 1024 * 1024
 DEMO = os.getenv('DEMO_MODE', 'false').lower() == 'true'
+CDN_IMAGE_ENABLED = os.getenv('CDN_IMAGE_ENABLED', 'false').lower() == 'true'
 REGION = os.getenv('COGNITO_REGION', 'ap-northeast-2')
 POOL = os.getenv('COGNITO_USER_POOL_ID', '')
 CLIENT = os.getenv('COGNITO_CLIENT_ID', '')
@@ -261,12 +262,44 @@ def body():
     return data
 
 
-def menu_json(m): return dict(id=m.id, name=m.name, price=m.price, description=m.description,
-                              image_url=f'/api/images/menu/{m.id}' if m.image_key else None)
+def menu_image_url(m):
+    if not m.image_key:
+        return None
+
+    if CDN_IMAGE_ENABLED and not DEMO and m.image_key.startswith('approved/'):
+        return f'/{m.image_key}'
+
+    return f'/api/images/menu/{m.id}'
+
+
+def menu_json(m):
+    return dict(
+        id=m.id,
+        name=m.name,
+        price=m.price,
+        description=m.description,
+        image_url=menu_image_url(m)
+    )
 
 
 def restaurant_json(r):
-    return dict(id=r.id, name=r.name, region=r.region, category=r.category, description=r.description, address=r.address, menus=[menu_json(m) for m in r.menus], image_url=next((f'/api/images/menu/{m.id}' for m in r.menus if m.image_key), None), min_price=min((m.price for m in r.menus), default=0))
+    return dict(
+        id=r.id,
+        name=r.name,
+        region=r.region,
+        category=r.category,
+        description=r.description,
+        address=r.address,
+        menus=[menu_json(m) for m in r.menus],
+        image_url=next(
+            (menu_image_url(m) for m in r.menus if m.image_key),
+            None
+        ),
+        min_price=min(
+            (m.price for m in r.menus),
+            default=0
+        )
+    )
 
 
 def reservation_json(r):
