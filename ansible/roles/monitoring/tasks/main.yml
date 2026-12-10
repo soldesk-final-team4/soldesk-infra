@@ -2,12 +2,25 @@
 - name: Check that secrets are filled in
   ansible.builtin.assert:
     that:
-      - slack_webhook_url is defined and 'REPLACE_ME' not in slack_webhook_url
-      - grafana_admin_password is defined and 'REPLACE_ME' not in grafana_admin_password
-      - aws_access_key_id is defined and 'REPLACE_ME' not in aws_access_key_id
-      - aws_secret_access_key is defined and 'REPLACE_ME' not in aws_secret_access_key
-    fail_msg: "inventory/group_vars/monitoring/vault.yml을 먼저 작성한다."
+      - slack_webhook_url is defined
+      - slack_webhook_url | length > 0
+      - "'REPLACE_ME' not in slack_webhook_url"
+
+      - grafana_admin_password is defined
+      - grafana_admin_password | length > 0
+      - "'REPLACE_ME' not in grafana_admin_password"
+
+      - aws_access_key_id is defined
+      - aws_access_key_id | length > 0
+      - "'REPLACE_ME' not in aws_access_key_id"
+
+      - aws_secret_access_key is defined
+      - aws_secret_access_key | length > 0
+      - "'REPLACE_ME' not in aws_secret_access_key"
+
+    fail_msg: "Monitoring secrets are not configured."
     quiet: true
+  no_log: true
 
 - name: Write configuration files
   ansible.builtin.import_tasks: configure.yml

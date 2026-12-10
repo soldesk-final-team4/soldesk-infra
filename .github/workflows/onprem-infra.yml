@@ -1,0 +1,148 @@
+name: On-Premise Infrastructure CI/CD
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+
+    paths:
+      - "ansible/**"
+      - ".github/workflows/onprem-infra.yml"
+
+  push:
+    branches:
+      - main
+      - develop
+      - "feature/**"
+      - "dev/**"
+
+    paths:
+      - "ansible/**"
+      - ".github/workflows/onprem-infra.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ==========================================
+  # CI - Ansible 코드 검증
+  # ==========================================
+
+  ci:
+    name: Ansible CI
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: ansible
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible
+        run: |
+          python -m pip install "ansible-core>=2.20,<2.21"
+
+          ansible --version
+
+      - name: Install Ansible Collections
+        run: |
+          ansible-galaxy collection install \
+            -r requirements.yml
+
+      - name: Validate Inventory
+        run: |
+          ansible-inventory --graph
+
+      - name: Validate Playbook Syntax
+        run: |
+          ansible-playbook \
+            playbooks/monitoring.yml \
+            --syntax-check
+
+      - name: Validate Playbook Hosts
+        run: |
+          ansible-playbook \
+            playbooks/monitoring.yml \
+            --list-hosts
+
+      - name: Validate Playbook Tasks
+        run: |
+          ansible-playbook \
+            playbooks/monitoring.yml \
+            --list-tasks
+
+  # ==========================================
+  # CD - Private Repository 배포 요청
+  # ==========================================
+
+  dispatch:
+    name: Request On-Premise Deployment
+
+    needs: ci
+
+    if: >
+      github.ref == 'refs/heads/main' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'push' &&
+          vars.ONPREM_AUTO_DEPLOY == 'true'
+        )
+      )
+
+    runs-on: ubuntu-24.04
+
+    environment: onprem-production
+
+    timeout-minutes: 5
+
+    steps:
+      - name: Dispatch Deployment Workflow
+
+        env:
+          DEPLOY_TOKEN: ${{ secrets.ONPREM_DEPLOY_TOKEN }}
+          SOURCE_SHA: ${{ github.sha }}
+          DEPLOY_REPO: soldesk-final-team4/soldesk-onprem-deploy
+
+        run: |
+          set -euo pipefail
+
+          test -n "$DEPLOY_TOKEN"
+
+          PAYLOAD=$(jq -n \
+            --arg sha "$SOURCE_SHA" \
+            '{
+              ref: "main",
+              inputs: {
+                source_sha: $sha
+              }
+            }')
+
+          curl --fail-with-body \
+            --silent \
+            --show-error \
+            --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${DEPLOY_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data "$PAYLOAD" \
+            "https://api.github.com/repos/${DEPLOY_REPO}/actions/workflows/deploy.yml/dispatches"
+
+          echo "On-premise deployment requested."
+          echo "Source commit: ${SOURCE_SHA}"
