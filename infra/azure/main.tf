@@ -1,12 +1,170 @@
-# Azure CI/CD 테스트용 (추후 삭제)
-resource "azurerm_network_security_group" "cicd_test" {
-  name                = "soldesk-cicd-test-nsg"
-  location            = "Korea Central"
-  resource_group_name = "soldesk-rg"
+
+# ==========================================
+# 01. 공통 설정
+# ==========================================
+locals {
+  subnets = {
+    router  = "10.20.1.0/24"
+    ingress = "10.20.2.0/24"
+    app     = "10.20.11.0/24"
+    db      = "10.20.21.0/24"
+  }
 
   tags = {
-    Project   = "soldesk"
-    Purpose   = "cicd-test"
-    ManagedBy = "Terraform"
+    Project     = "soldesk"
+    ManagedBy   = "Terraform"
+    Team        = "Team4"
+    Environment = "dev"
   }
+}
+
+# ==========================================
+# 02. Azure Virtual Network 생성
+# ==========================================
+resource "azurerm_virtual_network" "this" {
+  name                = "SOL-vnet"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  address_space       = [var.vnet_cidr]
+
+  tags = local.tags
+}
+
+# ==========================================
+# 03. Azure Subnet 생성
+# ==========================================
+resource "azurerm_subnet" "this" {
+  for_each = local.subnets
+
+  name                 = "SOL-${each.key}-snet"
+  resource_group_name  = var.resource_group_name
+  virtual_network_name = azurerm_virtual_network.this.name
+  address_prefixes     = [each.value]
+
+  default_outbound_access_enabled = false
+
+  # DB Subnet에만 MySQL Flexible Server 위임 설정
+  dynamic "delegation" {
+    for_each = each.key == "db" ? [1] : []
+
+    content {
+      name = "mysql-delegation"
+
+      service_delegation {
+        name = "Microsoft.DBforMySQL/flexibleServers"
+
+        actions = [
+          "Microsoft.Network/virtualNetworks/subnets/join/action"
+        ]
+      }
+    }
+  }
+}
+
+# ==========================================
+# 05. Subnet별 NSG 생성
+# ==========================================
+resource "azurerm_network_security_group" "this" {
+  for_each = local.subnets
+
+  name                = "SOL-${each.key}-nsg"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+
+  tags = merge(local.tags, {
+    Purpose = each.key
+  })
+}
+
+# ==========================================
+# 06. Subnet과 NSG 연결
+# ==========================================
+resource "azurerm_subnet_network_security_group_association" "this" {
+  for_each = local.subnets
+
+  subnet_id = azurerm_subnet.this[each.key].id
+
+  network_security_group_id = (
+    azurerm_network_security_group.this[each.key].id
+  )
+}
+
+# ==========================================
+# 07. NAT Gateway용 Public IP 생성
+# ==========================================
+# NAT Gateway용 고정 공인 IP
+resource "azurerm_public_ip" "nat" {
+  name                = "SOL-nat-pip"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+
+  allocation_method = "Static"
+  sku               = "Standard"
+
+  tags = local.tags
+}
+
+# ==========================================
+# 08. NAT Gateway 생성 및 Public IP 연결
+# ==========================================
+# Azure NAT Gateway 생성
+resource "azurerm_nat_gateway" "this" {
+  name                = "SOL-nat-gw"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+
+  sku_name                = "Standard"
+  idle_timeout_in_minutes = 10
+
+  tags = local.tags
+}
+
+# NAT Gateway와 Public IP 연결
+resource "azurerm_nat_gateway_public_ip_association" "this" {
+  nat_gateway_id       = azurerm_nat_gateway.this.id
+  public_ip_address_id = azurerm_public_ip.nat.id
+}
+
+# ==========================================
+# 09. NAT Gateway와 Subnet 연결
+# ==========================================
+resource "azurerm_subnet_nat_gateway_association" "this" {
+  for_each = toset(["router", "app"])
+
+  subnet_id      = azurerm_subnet.this[each.key].id
+  nat_gateway_id = azurerm_nat_gateway.this.id
+}
+
+# ==========================================
+# 10. DB 접근 허용 규칙
+# ==========================================
+resource "azurerm_network_security_rule" "allow_mysql_from_app" {
+  name                        = "Allow-MySQL-From-App"
+  priority                    = 100
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "3306"
+  source_address_prefix       = local.subnets.app
+  destination_address_prefix  = local.subnets.db
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["db"].name
+}
+
+# ==========================================
+# 11. 다른 Subnet의 불필요한 DB 접근 차단
+# ==========================================
+resource "azurerm_network_security_rule" "deny_other_mysql" {
+  name                        = "Deny-Other-MySQL"
+  priority                    = 200
+  direction                   = "Inbound"
+  access                      = "Deny"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "3306"
+  source_address_prefix       = "*"
+  destination_address_prefix  = local.subnets.db
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["db"].name
 }
