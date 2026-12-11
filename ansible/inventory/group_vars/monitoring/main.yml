@@ -1,5 +1,6 @@
 ---
 monitoring_host_ip: 10.30.10.10
+monitoring_grafana_bind_address: "10.1.83.230"
 aws_region: ap-northeast-2
 
 # HTTP 상태 확인 대상
