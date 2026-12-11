@@ -74,3 +74,38 @@ discovery:
         - name: BytesOutToDestination
           statistics: [Sum]
           nilToZero: true
+
+# 지정한 CloudWatch Namespace와 Dimension의 지표를 수집
+static:
+  - name: sol_database
+    namespace: SOL-Dining/Database
+    regions:
+      - {{ aws_region }}
+
+    dimensions:
+      - name: Service
+        value: SOL-Dining
+
+    metrics:
+{% for metric in [
+  'RdsStatusCode',
+  'RdsSqlHealthy',
+  'RdsWritable',
+  'Ec2ContainerRunning',
+  'Ec2SqlHealthy',
+  'Ec2Writable',
+  'ReplicationDirection',
+  'ReplicationChannel',
+  'ReplicationIoHealthy',
+  'ReplicationSqlHealthy',
+  'ReplicationLagSeconds',
+  'ReplicationIoError',
+  'ReplicationSqlError',
+  'CollectorTimestamp'
+] %}
+      - name: {{ metric }}
+        statistics: [Maximum]
+        period: 60
+        length: 600
+        nilToZero: false
+{% endfor %}
