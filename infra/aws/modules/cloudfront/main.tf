@@ -76,27 +76,27 @@ resource "aws_wafv2_web_acl" "web" {
   #--------------------------------------------------------------------------
   # AWS에서 식별한 악성 IP 기반 요청 방어
 
-  rule {
-    name     = "AWS-AWSManagedRulesAmazonIpReputationList"
-    priority = 0
+  # rule {
+  #   name     = "AWS-AWSManagedRulesAmazonIpReputationList"
+  #   priority = 0
 
-    override_action {
-      none {}
-    }
+  #   override_action {
+  #     none {}
+  #   }
 
-    statement {
-      managed_rule_group_statement {
-        name        = "AWSManagedRulesAmazonIpReputationList"
-        vendor_name = "AWS"
-      }
-    }
+  #   statement {
+  #     managed_rule_group_statement {
+  #       name        = "AWSManagedRulesAmazonIpReputationList"
+  #       vendor_name = "AWS"
+  #     }
+  #   }
 
-    visibility_config {
-      cloudwatch_metrics_enabled = true
-      metric_name                = "AmazonIpReputationList"
-      sampled_requests_enabled   = true
-    }
-  }
+  #   visibility_config {
+  #     cloudwatch_metrics_enabled = true
+  #     metric_name                = "AmazonIpReputationList"
+  #     sampled_requests_enabled   = true
+  #   }
+  # }
 
   #--------------------------------------------------------------------------
   # 4-2. Common Rule Set
