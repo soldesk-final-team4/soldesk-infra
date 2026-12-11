@@ -11,3 +11,4 @@ monitoring_grafana_image: grafana/grafana:13.3.2
 monitoring_blackbox_image: prom/blackbox-exporter:v0.30.0
 monitoring_node_exporter_image: prom/node-exporter:v1.13.1
 monitoring_yace_image: quay.io/prometheuscommunity/yet-another-cloudwatch-exporter:v0.69.0
+monitoring_aws_cli_image: amazon/aws-cli:2.43.6

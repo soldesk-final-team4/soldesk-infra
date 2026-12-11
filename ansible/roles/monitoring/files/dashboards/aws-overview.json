@@ -23,7 +23,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 16,
+        "w": 10,
         "h": 5
       },
       "fieldConfig": {
@@ -60,6 +60,107 @@
       ]
     },
     {
+      "id": 13,
+      "title": "지금 앱이 쓰는 DB",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "textMode": "name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "soldining_db_failover_state{state=\"NORMAL\"} == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
+          "legendFormat": "RDS (평상시)",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "soldining_db_failover_state{state=\"EC2_PRIMARY\"} == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
+          "legendFormat": "EC2 MySQL (전환됨)",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "soldining_db_failover_state{state!~\"NORMAL|EC2_PRIMARY\"} == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
+          "legendFormat": "{{state}}",
+          "refId": "C",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
       "id": 2,
       "title": "발생 중인 알림",
       "type": "stat",
@@ -68,9 +169,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
+        "x": 18,
         "y": 0,
-        "w": 8,
+        "w": 6,
         "h": 5
       },
       "fieldConfig": {

@@ -69,6 +69,19 @@ services:
     volumes:
       - ./yace:/etc/yace:ro,z
 
+  # 앱이 지금 어느 DB를 쓰는지 읽는다. CloudWatch에는 없는 값이다.
+  db-state:
+    <<: *defaults
+    image: {{ monitoring_aws_cli_image }}
+    entrypoint: ["/bin/bash", "/opt/db-state/db-state.sh"]
+    env_file:
+      - ./secrets/aws.env
+    environment:
+      DB_STATE_PARAMETER: "{{ monitoring_db_state_parameter }}"
+    volumes:
+      - ./db-state:/opt/db-state:ro,z
+      - textfile:/textfile:z
+
   node-exporter:
     <<: *defaults
     image: {{ monitoring_node_exporter_image }}
@@ -84,3 +97,4 @@ volumes:
   prometheus-data:
   alertmanager-data:
   grafana-data:
+  textfile:
