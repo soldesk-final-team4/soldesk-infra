@@ -116,7 +116,7 @@
       },
       "options": {
         "textMode": "name",
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "reduceOptions": {
           "calcs": [
