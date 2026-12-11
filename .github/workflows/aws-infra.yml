@@ -101,6 +101,24 @@ jobs:
         working-directory: infra/aws/stages/lbc-release
         run: terraform validate
 
+      # CloudFront Terraform CI
+      - name: Terraform CloudFront Stage Init
+        working-directory: infra/aws/stages/cloudfront
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform CloudFront Stage Validate
+        working-directory: infra/aws/stages/cloudfront
+        run: terraform validate
+
+      # Route 53 Terraform CI
+      - name: Terraform Service DNS Stage Init
+        working-directory: infra/aws/stages/service-dns
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform Service DNS Stage Validate
+        working-directory: infra/aws/stages/service-dns
+        run: terraform validate
+
       # Shell Script 문법 검증 추가
       - name: Validate Database Scripts
         working-directory: ${{ github.workspace }}
@@ -144,7 +162,7 @@ jobs:
       )
 
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
 
     env:
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
