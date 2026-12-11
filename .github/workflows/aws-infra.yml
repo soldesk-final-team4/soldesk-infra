@@ -115,6 +115,8 @@ jobs:
           bash -n db/run-failover.sh
           bash -n db/run-failback.sh
           bash -n db/failback-mysql.sh
+          bash -n db/install-db-monitoring.sh
+          python3 -m py_compile db/collect-db-metrics.py
 
       - name: Validate EKS Bootstrap Scripts
         working-directory: ${{ github.workspace }}
@@ -368,6 +370,28 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           bash db/run-replication.sh
+
+      # ======================================
+      # MySQL Monitoring Collector 설치
+      # ======================================
+
+      - name: Install DB Monitoring Collector
+        if: >-
+          ${{
+            success() &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              (
+                github.event_name == 'workflow_dispatch' &&
+                inputs.operation == 'db-init'
+              )
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          bash db/install-db-monitoring.sh
 
       # ======================================
       # EKS Controller 및 Argo CD 자동 설치
