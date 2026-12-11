@@ -86,7 +86,8 @@
       "Action": [
         "acm:ListCertificates",
         "acm:DescribeCertificate",
-        "acm:ListTagsForCertificate"
+        "acm:ListTagsForCertificate",
+        "acm:GetCertificate"
       ],
       "Resource": "*",
       "Condition": {
