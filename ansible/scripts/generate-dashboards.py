@@ -418,6 +418,34 @@ def build_db_dashboard():
                 "Maximum statistics can overlap "
                 "during failover transitions."
             )
+        ),
+
+        row(21, "05. Database Alerts", 36),
+
+        stat(
+            22,
+            "Critical DB Alerts",
+            'count(ALERTS{alertstate="firing",scope="aws-db-ha",severity="critical"}) or vector(0)',
+            0, 37,
+            w=12,
+            steps=[
+                (None, "gray"),
+                (0, "green"),
+                (1, "red")
+            ]
+        ),
+
+        stat(
+            23,
+            "Warning DB Alerts",
+            'count(ALERTS{alertstate="firing",scope="aws-db-ha",severity="warning"}) or vector(0)',
+            12, 37,
+            w=12,
+            steps=[
+                (None, "gray"),
+                (0, "green"),
+                (1, "orange")
+            ]
         )
     ]
 

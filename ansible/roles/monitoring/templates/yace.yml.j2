@@ -75,6 +75,7 @@ discovery:
           statistics: [Sum]
           nilToZero: true
 
+
 # 지정한 CloudWatch Namespace와 Dimension의 지표를 수집
 static:
   - name: sol_database
@@ -97,7 +98,15 @@ static:
   'ReplicationDirection',
   'ReplicationChannel',
   'ReplicationIoHealthy',
-  'ReplicationSqlHealthy',
+  'ReplicationSqlHealthy'
+] %}
+      - name: {{ metric }}
+        statistics: [Minimum, Maximum]
+        period: 60
+        length: 600
+        nilToZero: false
+{% endfor %}
+{% for metric in [
   'ReplicationLagSeconds',
   'ReplicationIoError',
   'ReplicationSqlError',
