@@ -90,8 +90,10 @@ services:
     command:
       - --path.rootfs=/host
       - --web.listen-address={{ monitoring_host_ip }}:9100
+      - --collector.textfile.directory=/textfile
     volumes:
       - /:/host:ro,rslave
+      - textfile:/textfile:ro,z
 
 volumes:
   prometheus-data:

@@ -3,6 +3,7 @@ monitoring_dir: /opt/monitoring
 monitoring_grafana_bind_address: "{{ monitoring_host_ip }}"
 monitoring_prometheus_retention: 15d
 monitoring_cloudwatch_scraping_interval: 300
+monitoring_db_state_parameter: /soldesk/db/failover-state
 
 # 2026-12-08 기준 최신 릴리스. Prometheus는 LTS(3.13)
 monitoring_prometheus_image: prom/prometheus:v3.13.7
