@@ -168,3 +168,54 @@ resource "azurerm_network_security_rule" "deny_other_mysql" {
   resource_group_name         = var.resource_group_name
   network_security_group_name = azurerm_network_security_group.this["db"].name
 }
+
+# ==========================================
+# 12. Ingress HTTP/HTTPS 접근 허용
+# ==========================================
+resource "azurerm_network_security_rule" "allow_web_from_internet" {
+  name                        = "Allow-Web-From-Internet"
+  priority                    = 100
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_ranges     = ["80", "443"]
+  source_address_prefix       = "Internet"
+  destination_address_prefix  = "*"
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["ingress"].name
+}
+
+# ==========================================
+# 13. Application Gateway 관리 트래픽 허용
+# ==========================================
+resource "azurerm_network_security_rule" "allow_gateway_manager" {
+  name                        = "Allow-GatewayManager"
+  priority                    = 120
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "65200-65535"
+  source_address_prefix       = "GatewayManager"
+  destination_address_prefix  = "*"
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["ingress"].name
+}
+
+# ==========================================
+# 14. Ingress에서 APP 접근 허용
+# ==========================================
+resource "azurerm_network_security_rule" "allow_app_from_ingress" {
+  name                        = "Allow-App-From-Ingress"
+  priority                    = 100
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "80"
+  source_address_prefix       = local.subnets.ingress
+  destination_address_prefix  = local.subnets.app
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["app"].name
+}
