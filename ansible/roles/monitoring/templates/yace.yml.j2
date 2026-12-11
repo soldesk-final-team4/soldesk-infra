@@ -10,6 +10,7 @@ discovery:
   jobs:
     - type: AWS/EC2
       regions: [{{ aws_region }}]
+      dimensionNameRequirements: [InstanceId]
       period: 300
       length: 600
       metrics:
