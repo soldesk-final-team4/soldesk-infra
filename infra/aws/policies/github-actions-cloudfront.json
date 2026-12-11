@@ -153,6 +153,15 @@
           ]
         }
       }
+    },
+    {
+      "Sid": "UseCloudFrontManagedRuleSets",
+      "Effect": "Allow",
+      "Action": [
+        "wafv2:CreateWebACL",
+        "wafv2:UpdateWebACL"
+      ],
+      "Resource": "arn:aws:wafv2:us-east-1:350353785437:global/managedruleset/*/*"
     }
   ]
 }
