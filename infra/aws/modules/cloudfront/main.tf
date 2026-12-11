@@ -245,24 +245,6 @@ resource "aws_wafv2_web_acl" "web" {
                     }
                   }
                 }
-
-                statement {
-                  byte_match_statement {
-                    search_string         = "multipart/form-data"
-                    positional_constraint = "STARTS_WITH"
-
-                    field_to_match {
-                      single_header {
-                        name = "content-type"
-                      }
-                    }
-
-                    text_transformation {
-                      priority = 0
-                      type     = "LOWERCASE"
-                    }
-                  }
-                }
               }
             }
           }
