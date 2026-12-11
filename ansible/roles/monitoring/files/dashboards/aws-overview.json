@@ -122,6 +122,9 @@
           "calcs": [
             "lastNotNull"
           ]
+        },
+        "text": {
+          "valueSize": 25
         }
       },
       "targets": [
@@ -131,7 +134,7 @@
             "uid": "prometheus"
           },
           "expr": "soldining_db_failover_state{state=\"NORMAL\"} == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
-          "legendFormat": "RDS (평상시)",
+          "legendFormat": "RDS",
           "refId": "A",
           "instant": true,
           "range": false
