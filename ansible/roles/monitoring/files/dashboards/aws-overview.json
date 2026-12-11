@@ -729,55 +729,74 @@
       },
       "fieldConfig": {
         "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "NO DATA",
           "color": {
-            "mode": "fixed",
-            "fixedColor": "#8e8e8e"
+            "mode": "thresholds"
           },
           "mappings": [
             {
               "type": "value",
               "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 0
+                },
                 "0": {
-                  "text": "수집 전"
+                  "text": "DISCONNECTED",
+                  "color": "red",
+                  "index": 1
+                },
+                "1": {
+                  "text": "CONNECTED",
+                  "color": "green",
+                  "index": 2
                 }
               }
             }
-          ]
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "graphMode": "none",
         "colorMode": "value",
-        "textMode": "value",
+        "graphMode": "none",
         "justifyMode": "center",
-        "wideLayout": false,
+        "orientation": "auto",
+        "textMode": "value",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        },
-        "text": {
-          "valueSize": 24,
-          "titleSize": 13
         }
       },
       "targets": [
         {
+          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "vector(0)",
-          "legendFormat": "",
-          "refId": "A",
+          "editorMode": "code",
+          "expr": "(aws_sol_dining_database_ec2_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
           "instant": true,
           "range": false
         }
       ],
-      "description": "EC2 MySQL 상태 수집이 아직 없어 값이 없다."
+      "description": ""
     },
     {
       "id": 18,
@@ -795,55 +814,76 @@
       },
       "fieldConfig": {
         "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "noValue": "NO DATA",
           "color": {
-            "mode": "fixed",
-            "fixedColor": "#8e8e8e"
+            "mode": "thresholds"
           },
           "mappings": [
             {
               "type": "value",
               "options": {
-                "0": {
-                  "text": "수집 전"
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 0
                 }
               }
             }
-          ]
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 30
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "graphMode": "none",
         "colorMode": "value",
-        "textMode": "value",
+        "graphMode": "none",
         "justifyMode": "center",
-        "wideLayout": false,
+        "orientation": "auto",
+        "textMode": "value",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        },
-        "text": {
-          "valueSize": 24,
-          "titleSize": 13
         }
       },
       "targets": [
         {
+          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "vector(0)",
-          "legendFormat": "",
-          "refId": "A",
+          "editorMode": "code",
+          "expr": "(aws_sol_dining_database_replication_lag_seconds_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
           "instant": true,
           "range": false
         }
       ],
-      "description": "EC2 MySQL 상태 수집이 아직 없어 값이 없다."
+      "description": ""
     },
     {
       "id": 19,
@@ -861,55 +901,74 @@
       },
       "fieldConfig": {
         "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "NO DATA",
           "color": {
-            "mode": "fixed",
-            "fixedColor": "#8e8e8e"
+            "mode": "thresholds"
           },
           "mappings": [
             {
               "type": "value",
               "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 0
+                },
                 "0": {
-                  "text": "수집 전"
+                  "text": "UNHEALTHY",
+                  "color": "red",
+                  "index": 1
+                },
+                "1": {
+                  "text": "HEALTHY",
+                  "color": "green",
+                  "index": 2
                 }
               }
             }
-          ]
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "graphMode": "none",
         "colorMode": "value",
-        "textMode": "value",
+        "graphMode": "none",
         "justifyMode": "center",
-        "wideLayout": false,
+        "orientation": "auto",
+        "textMode": "value",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        },
-        "text": {
-          "valueSize": 24,
-          "titleSize": 13
         }
       },
       "targets": [
         {
+          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "vector(0)",
-          "legendFormat": "",
-          "refId": "A",
+          "editorMode": "code",
+          "expr": "(aws_sol_dining_database_replication_io_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
           "instant": true,
           "range": false
         }
       ],
-      "description": "EC2 MySQL 상태 수집이 아직 없어 값이 없다."
+      "description": ""
     },
     {
       "id": 20,
@@ -927,55 +986,74 @@
       },
       "fieldConfig": {
         "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "NO DATA",
           "color": {
-            "mode": "fixed",
-            "fixedColor": "#8e8e8e"
+            "mode": "thresholds"
           },
           "mappings": [
             {
               "type": "value",
               "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 0
+                },
                 "0": {
-                  "text": "수집 전"
+                  "text": "UNHEALTHY",
+                  "color": "red",
+                  "index": 1
+                },
+                "1": {
+                  "text": "HEALTHY",
+                  "color": "green",
+                  "index": 2
                 }
               }
             }
-          ]
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "graphMode": "none",
         "colorMode": "value",
-        "textMode": "value",
+        "graphMode": "none",
         "justifyMode": "center",
-        "wideLayout": false,
+        "orientation": "auto",
+        "textMode": "value",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        },
-        "text": {
-          "valueSize": 24,
-          "titleSize": 13
         }
       },
       "targets": [
         {
+          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "vector(0)",
-          "legendFormat": "",
-          "refId": "A",
+          "editorMode": "code",
+          "expr": "(aws_sol_dining_database_replication_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
           "instant": true,
           "range": false
         }
       ],
-      "description": "EC2 MySQL 상태 수집이 아직 없어 값이 없다."
+      "description": ""
     },
     {
       "id": 103,
@@ -1436,6 +1514,367 @@
           ]
         }
       ]
+    },
+    {
+      "id": 106,
+      "type": "row",
+      "title": "Database HA / CDC Summary",
+      "description": "[SOL-DB-SUMMARY]",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 107,
+      "type": "stat",
+      "title": "RDS SQL Connection",
+      "description": "[SOL-DB-SUMMARY]",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(aws_sol_dining_database_rds_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 0
+                },
+                "0": {
+                  "text": "DISCONNECTED",
+                  "color": "red",
+                  "index": 1
+                },
+                "1": {
+                  "text": "CONNECTED",
+                  "color": "green",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 108,
+      "type": "stat",
+      "title": "DB Replication Direction",
+      "description": "[SOL-DB-SUMMARY]",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(aws_sol_dining_database_replication_direction_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "gray",
+                  "index": 0
+                },
+                "0": {
+                  "text": "TRANSITION / NONE",
+                  "color": "orange",
+                  "index": 1
+                },
+                "1": {
+                  "text": "RDS → EC2",
+                  "color": "green",
+                  "index": 2
+                },
+                "2": {
+                  "text": "EC2 → RDS",
+                  "color": "blue",
+                  "index": 3
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 109,
+      "type": "stat",
+      "title": "Database Write Safety",
+      "description": "[SOL-DB-SUMMARY]",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(((aws_sol_dining_database_rds_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0) + (((aws_sol_dining_database_ec2_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NO WRITER",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "SINGLE WRITER",
+                  "color": "green",
+                  "index": 1
+                },
+                "2": {
+                  "text": "POSSIBLE DUAL WRITE",
+                  "color": "red",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 110,
+      "type": "stat",
+      "title": "DB Collector Freshness",
+      "description": "[SOL-DB-SUMMARY]",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "time() - aws_sol_dining_database_collector_timestamp_maximum",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "noValue": "NO DATA",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 300
+              },
+              {
+                "color": "red",
+                "value": 900
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    }
+  ],
+  "links": [
+    {
+      "type": "link",
+      "title": "DB 통합 모니터링",
+      "url": "/d/sol-database-ha",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true
     }
   ]
 }
