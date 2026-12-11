@@ -76,27 +76,27 @@ resource "aws_wafv2_web_acl" "web" {
   #--------------------------------------------------------------------------
   # AWS에서 식별한 악성 IP 기반 요청 방어
 
-  # rule {
-  #   name     = "AWS-AWSManagedRulesAmazonIpReputationList"
-  #   priority = 0
+  rule {
+    name     = "AWS-AWSManagedRulesAmazonIpReputationList"
+    priority = 0
 
-  #   override_action {
-  #     none {}
-  #   }
+    override_action {
+      none {}
+    }
 
-  #   statement {
-  #     managed_rule_group_statement {
-  #       name        = "AWSManagedRulesAmazonIpReputationList"
-  #       vendor_name = "AWS"
-  #     }
-  #   }
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesAmazonIpReputationList"
+        vendor_name = "AWS"
+      }
+    }
 
-  #   visibility_config {
-  #     cloudwatch_metrics_enabled = true
-  #     metric_name                = "AmazonIpReputationList"
-  #     sampled_requests_enabled   = true
-  #   }
-  # }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "AmazonIpReputationList"
+      sampled_requests_enabled   = true
+    }
+  }
 
   #--------------------------------------------------------------------------
   # 4-2. Common Rule Set
@@ -116,13 +116,13 @@ resource "aws_wafv2_web_acl" "web" {
         name        = "AWSManagedRulesCommonRuleSet"
         vendor_name = "AWS"
 
-        rule_action_override {
-          name = "SizeRestrictions_BODY"
+        # rule_action_override {
+        #   name = "SizeRestrictions_BODY"
 
-          action_to_use {
-            count {}
-          }
-        }
+        #   action_to_use {
+        #     count {}
+        #   }
+        # }
       }
     }
 
@@ -193,71 +193,71 @@ resource "aws_wafv2_web_acl" "web" {
   # 4-5. 이미지 업로드 본문 크기 예외 처리
   #--------------------------------------------------------------------------
 
-  rule {
-    name     = "SOL-BodySizeProtection"
-    priority = 4
+  # rule {
+  #   name     = "SOL-BodySizeProtection"
+  #   priority = 4
 
-    action {
-      block {}
-    }
+  #   action {
+  #     block {}
+  #   }
 
-    statement {
-      and_statement {
-        statement {
-          label_match_statement {
-            scope = "LABEL"
-            key   = "awswaf:managed:aws:core-rule-set:SizeRestrictions_Body"
-          }
-        }
+  #   statement {
+  #     and_statement {
+  #       statement {
+  #         label_match_statement {
+  #           scope = "LABEL"
+  #           key   = "awswaf:managed:aws:core-rule-set:SizeRestrictions_Body"
+  #         }
+  #       }
 
-        statement {
-          not_statement {
-            statement {
-              and_statement {
-                statement {
-                  byte_match_statement {
-                    search_string         = "/api/owner/restaurants"
-                    positional_constraint = "EXACTLY"
+  #       statement {
+  #         not_statement {
+  #           statement {
+  #             and_statement {
+  #               statement {
+  #                 byte_match_statement {
+  #                   search_string         = "/api/owner/restaurants"
+  #                   positional_constraint = "EXACTLY"
 
-                    field_to_match {
-                      uri_path {}
-                    }
+  #                   field_to_match {
+  #                     uri_path {}
+  #                   }
 
-                    text_transformation {
-                      priority = 0
-                      type     = "NONE"
-                    }
-                  }
-                }
+  #                   text_transformation {
+  #                     priority = 0
+  #                     type     = "NONE"
+  #                   }
+  #                 }
+  #               }
 
-                statement {
-                  byte_match_statement {
-                    search_string         = "POST"
-                    positional_constraint = "EXACTLY"
+  #               statement {
+  #                 byte_match_statement {
+  #                   search_string         = "POST"
+  #                   positional_constraint = "EXACTLY"
 
-                    field_to_match {
-                      method {}
-                    }
+  #                   field_to_match {
+  #                     method {}
+  #                   }
 
-                    text_transformation {
-                      priority = 0
-                      type     = "NONE"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
+  #                   text_transformation {
+  #                     priority = 0
+  #                     type     = "NONE"
+  #                   }
+  #                 }
+  #               }
+  #             }
+  #           }
+  #         }
+  #       }
+  #     }
+  #   }
 
-    visibility_config {
-      cloudwatch_metrics_enabled = true
-      metric_name                = "SOL-BodySizeProtection"
-      sampled_requests_enabled   = true
-    }
-  }
+  #   visibility_config {
+  #     cloudwatch_metrics_enabled = true
+  #     metric_name                = "SOL-BodySizeProtection"
+  #     sampled_requests_enabled   = true
+  #   }
+  # }
 
 
   #--------------------------------------------------------------------------
