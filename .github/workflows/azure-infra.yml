@@ -60,7 +60,8 @@ jobs:
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TF_STATE_ACCOUNT: ${{ vars.AZURE_TF_STATE_ACCOUNT }}
-
+      TF_VAR_mysql_server_name: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
+      TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
