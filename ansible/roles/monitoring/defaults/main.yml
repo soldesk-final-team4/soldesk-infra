@@ -5,7 +5,7 @@ monitoring_prometheus_retention: 15d
 monitoring_cloudwatch_scraping_interval: 300
 
 # 2026-12-08 기준 최신 릴리스. Prometheus는 LTS(3.13)
-monitoring_prometheus_image: prom/prometheus:v3.13.6
+monitoring_prometheus_image: prom/prometheus:v3.13.7
 monitoring_alertmanager_image: prom/alertmanager:v0.35.1
 monitoring_grafana_image: grafana/grafana:13.3.2
 monitoring_blackbox_image: prom/blackbox-exporter:v0.30.0
