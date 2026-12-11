@@ -63,3 +63,13 @@ variable "rds_app_secret_arn" {
   description = "RDS application Secret ARN for read-only failback credential verification"
   type        = string
 }
+
+variable "rds_instance_arn" {
+  description = "RDS instance ARN for database monitoring"
+  type        = string
+}
+
+variable "db_failover_parameter_arn" {
+  description = "SSM failover state parameter ARN"
+  type        = string
+}

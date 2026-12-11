@@ -156,6 +156,10 @@ module "mysql_replica" {
   rds_admin_secret_arn = module.rds.db_secret_arn
   rds_app_secret_arn   = aws_secretsmanager_secret.primary_app.arn
 
+  # DB Monitoring
+  rds_instance_arn          = module.rds.db_instance_arn
+  db_failover_parameter_arn = aws_ssm_parameter.db_failover_state.arn
+
   # user_data requires completed NAT routing before instance launch.
   depends_on = [module.network]
 }
