@@ -121,11 +121,65 @@ kubectl --context "${KUBE_CONTEXT}" \
   application/sol-dining \
   --timeout=600s
 
-kubectl --context "${KUBE_CONTEXT}" \
-  -n argocd wait \
-  --for=jsonpath='{.status.health.status}'=Healthy \
-  application/sol-dining \
-  --timeout=600s
+echo "Waiting for Argo CD Application Healthy..."
+
+if ! kubectl --context "${KUBE_CONTEXT}" \
+    -n argocd wait \
+    --for=jsonpath='{.status.health.status}'=Healthy \
+    application/sol-dining \
+    --timeout=600s; then
+
+    echo "=========================================="
+    echo "ERROR: Application Health Timeout"
+    echo "=========================================="
+
+    echo "===== Argo CD Application ====="
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        get applications -n argocd || true
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        describe application sol-dining \
+        -n argocd || true
+
+    echo "===== WEB/WAS Pods ====="
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        get pods -n sol-dining -o wide || true
+
+    echo "===== WEB/WAS Deployments ====="
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        get deployments -n sol-dining || true
+
+    echo "===== Ingress ====="
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        describe ingress sol-web \
+        -n sol-dining || true
+
+    echo "===== Load Balancer Controller ====="
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        get deployment aws-load-balancer-controller \
+        -n kube-system || true
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        logs -n kube-system \
+        deployment/aws-load-balancer-controller \
+        --all-containers=true \
+        --tail=100 || true
+
+    echo "===== Kubernetes Events ====="
+
+    kubectl --context "${KUBE_CONTEXT}" \
+        get events -n sol-dining \
+        --sort-by='.lastTimestamp' || true
+
+    exit 1
+fi
+
+echo "Application is Healthy."
 
 # 10. WEB/WAS 배포 결과 확인
 

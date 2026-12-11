@@ -8,6 +8,17 @@ CLUSTER_NAME="${CLUSTER_NAME:-SOL-EKS}"
 KUBE_CONTEXT="sol-eks"
 LOCAL_PORT=16443
 
+BOOTSTRAP_ACTION="${1:-apply}"
+
+case "${BOOTSTRAP_ACTION}" in
+    apply|destroy)
+        ;;
+    *)
+        echo "ERROR: Invalid bootstrap action."
+        exit 1
+        ;;
+esac
+
 export AWS_REGION
 export CLUSTER_NAME
 
@@ -204,14 +215,142 @@ if [[ "${API_READY}" != "true" ]]; then
     exit 1
 fi
 
+
 # ------------------------------------------
-# 9. 기존 Argo CD 설치 스크립트 실행
+# EKS Add-ons Destroy
+# ------------------------------------------
+
+if [[ "${BOOTSTRAP_ACTION}" == "destroy" ]]; then
+
+    echo "=========================================="
+    echo "EKS Add-ons Cleanup"
+    echo "=========================================="
+
+    : "${TF_STATE_BUCKET:?TF_STATE_BUCKET is required}"
+
+    export TF_VAR_kubeconfig_path="${KUBECONFIG}"
+    export TF_VAR_kubeconfig_context="${KUBE_CONTEXT}"
+
+    # Argo CD Application CRD 존재 여부 확인
+    APP_CRD="$(kubectl get crd \
+        applications.argoproj.io \
+        --ignore-not-found \
+        -o name)"
+
+    # GitOps Application 삭제
+    if [[ -n "${APP_CRD}" ]]; then
+
+        kubectl delete application sol-dining \
+            -n argocd \
+            --ignore-not-found=true \
+            --wait=true \
+            --timeout=300s
+
+    fi
+
+    # Ingress 삭제
+    kubectl delete ingress sol-web \
+        -n sol-dining \
+        --ignore-not-found=true \
+        --wait=true \
+        --timeout=600s
+
+    # AWS ALB 삭제 여부 확인
+    ALB_ARN="$(aws elbv2 describe-load-balancers \
+        --region "${AWS_REGION}" \
+        --query "LoadBalancers[?LoadBalancerName=='SOL-Web-ALB'].LoadBalancerArn | [0]" \
+        --output text)"
+
+    if [[ -n "${ALB_ARN}" && "${ALB_ARN}" != "None" ]]; then
+
+        echo "Waiting for ALB deletion..."
+
+        aws elbv2 wait load-balancers-deleted \
+            --region "${AWS_REGION}" \
+            --load-balancer-arns "${ALB_ARN}"
+
+    fi
+
+    # LBC Terraform Stage 삭제
+    bash "${ROOT_DIR}/infra/aws/scripts/terraform-stage.sh" \
+        lbc-release destroy
+
+    echo "EKS Add-ons Cleanup completed."
+
+    exit 0
+
+fi
+
+
+# ------------------------------------------
+# 9. Worker Node 준비 확인
+# ------------------------------------------
+
+kubectl --context "${KUBE_CONTEXT}" \
+    wait --for=condition=Ready nodes --all \
+    --timeout=300s
+
+# ------------------------------------------
+# 10. LBC Terraform 접속 환경 설정
+# ------------------------------------------
+
+: "${TF_STATE_BUCKET:?TF_STATE_BUCKET is required}"
+
+export TF_VAR_kubeconfig_path="${KUBECONFIG}"
+export TF_VAR_kubeconfig_context="${KUBE_CONTEXT}"
+
+# ------------------------------------------
+# 11. Pod Identity Agent 확인
+# ------------------------------------------
+
+echo "Waiting for EKS Pod Identity Agent..."
+
+kubectl --context "${KUBE_CONTEXT}" \
+    rollout status daemonset/eks-pod-identity-agent \
+    -n kube-system \
+    --timeout=300s
+
+# ------------------------------------------
+# 12. AWS Load Balancer Controller 설치
+# ------------------------------------------
+
+echo "=========================================="
+echo "AWS Load Balancer Controller Bootstrap"
+echo "=========================================="
+
+bash "${ROOT_DIR}/infra/aws/scripts/terraform-stage.sh" \
+    lbc-release apply
+
+# ------------------------------------------
+# 13. AWS Load Balancer Controller 준비 확인
+# ------------------------------------------
+
+kubectl --context "${KUBE_CONTEXT}" \
+    rollout status \
+    deployment/aws-load-balancer-controller \
+    -n kube-system \
+    --timeout=300s
+
+kubectl --context "${KUBE_CONTEXT}" \
+    get ingressclass alb
+
+echo "AWS Load Balancer Controller is Ready."
+
+# ------------------------------------------
+# 14. Argo CD 설치 및 GitOps 연동
 # ------------------------------------------
 
 export SKIP_UPDATE_KUBECONFIG=true
 
 bash "${SCRIPT_DIR}/install-argocd.sh"
 
+
+# ------------------------------------------
+# 15. Route 53 Service DNS 설정
+# ------------------------------------------
+bash "${ROOT_DIR}/infra/aws/scripts/terraform-stage.sh" \
+    service-dns apply
+
 echo "=========================================="
-echo "Argo CD Auto Bootstrap completed."
+echo "EKS Auto Bootstrap completed."
 echo "=========================================="

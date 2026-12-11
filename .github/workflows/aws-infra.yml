@@ -6,6 +6,7 @@ on:
     paths:
       - "infra/aws/**"
       - "db/**"
+      - "k8s/bootstrap/**"
       - ".github/workflows/aws-infra.yml"
 
   push:
@@ -13,6 +14,7 @@ on:
     paths:
       - "infra/aws/**"
       - "db/**"
+      - "k8s/bootstrap/**"
       - ".github/workflows/aws-infra.yml"
 
   # 수동 실행 옵션
@@ -90,6 +92,15 @@ jobs:
       - name: Terraform Validate
         run: terraform validate
 
+      # AWS Load Balancer Controller Terraform CI
+      - name: Terraform LBC Stage Init
+        working-directory: infra/aws/stages/lbc-release
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform LBC Stage Validate
+        working-directory: infra/aws/stages/lbc-release
+        run: terraform validate
+
       # Shell Script 문법 검증 추가
       - name: Validate Database Scripts
         working-directory: ${{ github.workspace }}
@@ -105,11 +116,12 @@ jobs:
           bash -n db/run-failback.sh
           bash -n db/failback-mysql.sh
 
-      - name: Validate Argo CD Bootstrap Scripts
+      - name: Validate EKS Bootstrap Scripts
         working-directory: ${{ github.workspace }}
         run: |
           bash -n k8s/bootstrap/install-argocd.sh
           bash -n k8s/bootstrap/run-argocd-bootstrap.sh
+          bash -n infra/aws/scripts/terraform-stage.sh
 
   # ==========================================
   # CD: Terraform 자동 / 수동 배포 및 삭제
@@ -160,6 +172,20 @@ jobs:
           !inputs.confirm_destroy
         run: |
           echo "ERROR: Destroy confirmation is required."
+          exit 1
+
+      - name: Validate Destroy Scope
+        if: >-
+          ${{
+            github.event_name == 'workflow_dispatch' &&
+            (
+              inputs.operation == 'destroy' ||
+              inputs.operation == 'destroy-plan'
+            ) &&
+            inputs.destroy_target != 'all'
+          }}
+        run: |
+          echo "ERROR: Only full infrastructure destroy is supported."
           exit 1
 
       - name: Checkout
@@ -219,6 +245,61 @@ jobs:
         run: |
           terraform apply -input=false \
             -lock-timeout=5m tfplan
+
+      # ======================================
+      # Argo CD 자동 설치 도구 준비
+      # ======================================
+
+      - name: Setup EKS Bootstrap Tools
+        if: >-
+          ${{
+            success() &&
+            (
+              (
+                github.event_name == 'workflow_dispatch' &&
+                inputs.operation == 'destroy' &&
+                inputs.confirm_destroy
+              ) ||
+              (
+                vars.ENABLE_ARGOCD_BOOTSTRAP == 'true' &&
+                (
+                  steps.terraform_apply.outcome == 'success' ||
+                  inputs.operation == 'argocd-init'
+                )
+              )
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          curl -fsSL \
+            https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb \
+            -o /tmp/session-manager-plugin.deb
+
+          sudo dpkg -i /tmp/session-manager-plugin.deb
+
+          session-manager-plugin --version
+
+          kubectl version --client
+          helm version
+
+      # ======================================
+      # EKS Controller 및 ALB 사전 정리
+      # ======================================
+
+      - name: Cleanup EKS Add-ons
+        if: >-
+          ${{
+            success() &&
+            github.event_name == 'workflow_dispatch' &&
+            inputs.operation == 'destroy' &&
+            inputs.confirm_destroy
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+        run: |
+          bash k8s/bootstrap/run-argocd-bootstrap.sh destroy
 
       # ======================================
       # 전체 삭제 계획
@@ -289,37 +370,10 @@ jobs:
           bash db/run-replication.sh
 
       # ======================================
-      # Argo CD 자동 설치 도구 준비
+      # EKS Controller 및 Argo CD 자동 설치
       # ======================================
 
-      - name: Setup Argo CD Bootstrap Tools
-        if: >-
-          ${{
-            success() &&
-            vars.ENABLE_ARGOCD_BOOTSTRAP == 'true' &&
-            (
-              steps.terraform_apply.outcome == 'success' ||
-              inputs.operation == 'argocd-init'
-            )
-          }}
-        working-directory: ${{ github.workspace }}
-        run: |
-          curl -fsSL \
-            https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb \
-            -o /tmp/session-manager-plugin.deb
-
-          sudo dpkg -i /tmp/session-manager-plugin.deb
-
-          session-manager-plugin --version
-
-          kubectl version --client
-          helm version
-
-      # ======================================
-      # Argo CD 자동 설치 및 GitOps 연동
-      # ======================================
-
-      - name: Bootstrap Argo CD
+      - name: Bootstrap EKS Add-ons and Argo CD
         if: >-
           ${{
             success() &&
