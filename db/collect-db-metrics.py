@@ -15,7 +15,8 @@ NAMES = ('RdsStatusCode', 'RdsSqlHealthy', 'RdsWritable', 'Ec2ContainerRunning',
          'Ec2SqlHealthy', 'Ec2Writable', 'ReplicationDirection', 'ReplicationChannel',
          'ReplicationIoHealthy', 'ReplicationSqlHealthy', 'ReplicationLagSeconds',
          'ReplicationIoError', 'ReplicationSqlError')
-QUERY = r'SELECT @@read_only, @@super_read_only; SHOW REPLICA STATUS\G'
+READ_ONLY_QUERY = 'SELECT @@read_only, @@super_read_only;'
+REPLICA_QUERY = r'SHOW REPLICA STATUS\G'
 
 
 def run(args, data=None, timeout=15):
@@ -45,21 +46,31 @@ def writable(line):
 
 def mysql_result(value):
     if value is None:
-        return None, None
+        return None
+
+    if not value.strip():
+        return {}
+
     lines = value.splitlines()
-    if not lines or writable(lines[0]) == -1:
-        return None, None
     fields = {}
-    # A multi-channel server is not supported by this project's replication scripts.
-    if sum('row ****************' in line for line in lines[1:]) > 1:
-        return writable(lines[0]), None
-    for line in lines[1:]:
-        match = re.match(r'^\s*([A-Za-z0-9_]+):\s*(.*?)\s*$', line)
+
+    # 다중 복제 채널은 지원하지 않음
+    if sum('row ****************' in line for line in lines) > 1:
+        return None
+
+    for line in lines:
+        match = re.match(
+            r'^\s*([A-Za-z0-9_]+):\s*(.*?)\s*$',
+            line
+        )
+
         if match:
             fields[match[1]] = match[2]
-    if lines[1:] and 'Replica_IO_Running' not in fields:
-        return writable(lines[0]), None
-    return writable(lines[0]), fields
+
+    if 'Replica_IO_Running' not in fields:
+        return None
+
+    return fields
 
 
 def number(value):
@@ -77,7 +88,9 @@ def replication(m, fields):
         ('ReplicationSqlHealthy', 'Replica_SQL_Running', 'Last_SQL_Errno'),
     ):
         status, errno = fields.get(field), number(fields.get(error_field))
-        m[metric] = -1 if status is None or errno < 0 else int(status == 'Yes' and errno == 0)
+        m[metric] = - \
+            1 if status is None or errno < 0 else int(
+                status == 'Yes' and errno == 0)
     m['ReplicationIoError'] = number(fields.get('Last_IO_Errno'))
     m['ReplicationSqlError'] = number(fields.get('Last_SQL_Errno'))
     m['ReplicationLagSeconds'] = number(fields.get('Seconds_Behind_Source'))
@@ -92,36 +105,58 @@ def collect():
     if state == 'NORMAL':
         m['ReplicationDirection'] = 1
     elif state in ('EC2_PRIMARY', 'RECOVERING_RDS'):
-        m['ReplicationDirection'] = 2 if (BASE / 'failback-reverse-ready').is_file() else 0
+        m['ReplicationDirection'] = 2 if (
+            BASE / 'failback-reverse-ready').is_file() else 0
     elif state in ('FAILING_OVER', 'FAILING_BACK'):
-        m['ReplicationDirection'] = 0  # planned transition; do not claim replication is healthy
+        # planned transition; do not claim replication is healthy
+        m['ReplicationDirection'] = 0
 
-    inspect = run(['docker', 'inspect', '--format', '{{.State.Running}}', CONTAINER], timeout=5)
+    inspect = run(['docker', 'inspect', '--format',
+                  '{{.State.Running}}', CONTAINER], timeout=5)
     if inspect == 'true':
         m['Ec2ContainerRunning'] = 1
     elif inspect == 'false':
         m['Ec2ContainerRunning'] = 0
     else:
         # Differentiate missing container from a failed Docker API query.
-        ids = run(['docker', 'ps', '-a', '--filter', 'name=^/sol-mysql-replica$', '--format', '{{.Names}}'], timeout=5)
+        ids = run(['docker', 'ps', '-a', '--filter',
+                  'name=^/sol-mysql-replica$', '--format', '{{.Names}}'], timeout=5)
         if ids == '':
             m['Ec2ContainerRunning'] = 0
     ec2_fields = None
     if m['Ec2ContainerRunning'] == 1:
-        local = ['docker', 'exec', CONTAINER, 'mysql', '--defaults-extra-file=/run/secrets/mysql-client.cnf', '-N', '-B']
-        probe = run(local + ['-e', 'SELECT @@read_only, @@super_read_only;'])
+        local = [
+            'docker',
+            'exec',
+            CONTAINER,
+            'mysql',
+            '--defaults-extra-file=/run/secrets/mysql-client.cnf',
+            '-B'
+        ]
+        # MySQL 접속 및 Read Only 확인
+        probe = run(
+            local + ['-N', '-e', READ_ONLY_QUERY]
+        )
         m['Ec2SqlHealthy'] = int(probe is not None)
         if probe is not None:
             m['Ec2Writable'] = writable(probe)
+            # 정방향 복제 상태 조회
             if m['ReplicationDirection'] == 1:
-                _, ec2_fields = mysql_result(run(local + ['-e', QUERY]))
+                replica_status = run(
+                    local + [
+                        '--column-names',
+                        '-e',
+                        REPLICA_QUERY
+                    ]
+                )
+                ec2_fields = mysql_result(replica_status)
     elif m['Ec2ContainerRunning'] == 0:
         m['Ec2SqlHealthy'] = 0
-
     rds = aws('rds', 'describe-db-instances', '--db-instance-identifier', os.environ['RDS_ID'],
               '--query', 'DBInstances[0].DBInstanceStatus', '--output', 'text')
     if rds and rds != 'None':
-        m['RdsStatusCode'] = {'available': 1, 'stopped': 2, 'starting': 3, 'stopping': 4}.get(rds, 0)
+        m['RdsStatusCode'] = {'available': 1, 'stopped': 2,
+                              'starting': 3, 'stopping': 4}.get(rds, 0)
     rds_fields = None
     if rds == 'available' and m['Ec2ContainerRunning'] == 1:
         raw = aws('secretsmanager', 'get-secret-value', '--secret-id', os.environ['RDS_SECRET_ARN'],
@@ -129,21 +164,39 @@ def collect():
         secret = decoded(raw)
         if isinstance(secret, dict) and all(isinstance(secret.get(k), str) for k in ('username', 'password')):
             # Feed the existing admin credential over stdin; never put it in argv, logs or SSM parameters.
-            cnf = '[client]\nuser=' + json.dumps(secret['username']) + '\npassword=' + json.dumps(secret['password']) + '\n'
+            cnf = '[client]\nuser=' + json.dumps(
+                secret['username']) + '\npassword=' + json.dumps(secret['password']) + '\n'
             shell = '''set -eu
 umask 077
 f=$(mktemp /tmp/sol-monitor.XXXXXX)
 trap 'rm -f "$f"' EXIT
 cat > "$f"
-mysql --defaults-extra-file="$f" --host="$1" --port=3306 --protocol=TCP --ssl-mode=VERIFY_IDENTITY --ssl-ca=/etc/sol-tls/rds-global-bundle.pem --connect-timeout=5 -N -B -e "$2"
+mysql --defaults-extra-file="$f" --host="$1" --port=3306 --protocol=TCP --ssl-mode=VERIFY_IDENTITY --ssl-ca=/etc/sol-tls/rds-global-bundle.pem --connect-timeout=5 -B "$3" -e "$2"
 '''
-            remote = ['docker', 'exec', '-i', CONTAINER, 'sh', '-c', shell, 'sol-monitor', os.environ['RDS_HOST']]
-            probe = run(remote + ['SELECT @@read_only, @@super_read_only;'], data=cnf, timeout=12)
+            remote = ['docker', 'exec', '-i', CONTAINER, 'sh',
+                      '-c', shell, 'sol-monitor', os.environ['RDS_HOST']]
+            probe = run(
+                remote + [
+                    READ_ONLY_QUERY,
+                    '--skip-column-names'
+                ],
+                data=cnf,
+                timeout=12
+            )
             m['RdsSqlHealthy'] = int(probe is not None)
             if probe is not None:
                 m['RdsWritable'] = writable(probe)
+                # 역방향 복제 상태 조회
                 if m['ReplicationDirection'] == 2:
-                    _, rds_fields = mysql_result(run(remote + [QUERY], data=cnf, timeout=12))
+                    replica_status = run(
+                        remote + [
+                            REPLICA_QUERY,
+                            '--column-names'
+                        ],
+                        data=cnf,
+                        timeout=12
+                    )
+                    rds_fields = mysql_result(replica_status)
     if m['ReplicationDirection'] == 1:
         replication(m, ec2_fields)
     elif m['ReplicationDirection'] == 2:
@@ -157,9 +210,11 @@ def main():
     data = [{'MetricName': k, 'Dimensions': [{'Name': 'Service', 'Value': 'SOL-Dining'}],
              'Value': v, 'Unit': 'Seconds' if k in ('CollectorTimestamp', 'ReplicationLagSeconds') else 'None'}
             for k, v in values.items()]
-    result = aws('cloudwatch', 'put-metric-data', '--namespace', NAMESPACE, '--metric-data', json.dumps(data))
+    result = aws('cloudwatch', 'put-metric-data', '--namespace',
+                 NAMESPACE, '--metric-data', json.dumps(data))
     if result is None:
-        raise SystemExit('CloudWatch PutMetricData failed (check instance role / network).')
+        raise SystemExit(
+            'CloudWatch PutMetricData failed (check instance role / network).')
     print(json.dumps(values, sort_keys=True))
 
 
