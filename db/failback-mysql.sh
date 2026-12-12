@@ -281,11 +281,33 @@ verify_rds_app() {
 # Local variables prevent this verification from overwriting the EC2 seed coordinate.
 check_review_evidence() {
     local review_id uuid file pos extra LOG_FILE LOG_POS
-    [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$REVIEW_MARKER" ]] || fail 'Missing approved review evidence.'
+
+    [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$REVIEW_MARKER" ]] \
+        || fail 'Missing approved review evidence.'
+
     read -r review_id uuid file pos extra < "$REVIEW_MARKER"
-    [[ "$review_id" == "$APPROVED_RUN_ID" && "$uuid" == "$RDS_UUID" && -z "$extra" ]] || fail 'Review ID or old RDS identity changed.'
+
+    [[ "$review_id" == "$APPROVED_RUN_ID" &&
+       "$uuid" == "$RDS_UUID" &&
+       -z "$extra" ]] \
+        || fail 'Review ID or old RDS identity changed.'
+
     read_coord rds_val
-    [[ "$LOG_FILE" == "$file" && "$LOG_POS" == "$pos" ]] || fail 'Old RDS binlog advanced since review; review again.'
+
+    echo "===== RDS REVIEW EVIDENCE ====="
+    echo "Review ID       : $review_id"
+    echo "Reviewed File   : $file"
+    echo "Reviewed Pos    : $pos"
+    echo "Current File    : $LOG_FILE"
+    echo "Current Pos     : $LOG_POS"
+
+    if [[ "$LOG_FILE" != "$file" ||
+          "$LOG_POS" != "$pos" ]]; then
+
+        fail 'Old RDS binlog advanced since review; review again.'
+    fi
+
+    echo "RDS review evidence verified."
 }
 check_seed_approval() {
     [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$MARKER" &&

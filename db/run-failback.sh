@@ -216,8 +216,16 @@ review|prepare)
     sg_is "$QUARANTINE" <<< "$j" || sg_is "$RECOVERY" <<< "$j" || fail 'RDS not isolated.'
     [[ $(jq -r .DBInstanceStatus <<< "$j") == available ]] || fail 'RDS not available.'
     # Review phase stays read-only; EC2 remains the only writer.
-    set_group_ro 1
-    change_config "$RECOVERY" "$RECOVERY_PG"
+    # Configure RDS during review.
+    # Prepare must reuse the reviewed RDS configuration.
+    if [[ "$OP" == review ]]; then
+        set_group_ro 1
+        change_config "$RECOVERY" "$RECOVERY_PG"
+    else
+        echo "Reusing reviewed RDS configuration."
+        wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    fi
+
     if [[ "$OP" == review ]]; then
         run_remote review
         echo "Review ID: $RUN_ID"
