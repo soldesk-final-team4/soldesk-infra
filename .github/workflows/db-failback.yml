@@ -39,6 +39,7 @@ jobs:
     concurrency:
       group: terraform-aws
       cancel-in-progress: false
+      queue: max
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
@@ -110,6 +111,11 @@ jobs:
             echo "SUCCESS: $script"
           done
 
+      - name: Disarm automatic DB failover before failback changes
+        if: inputs.operation != 'status'
+        working-directory: ${{ github.workspace }}
+        run: bash db/auto-failover-control.sh disarm
+
       - name: Execute Failback
         working-directory: ${{ github.workspace }}
         env:
@@ -118,3 +124,12 @@ jobs:
           RDS_DATA_REVIEWED: ${{ inputs.rds_data_reviewed }}
         run: |
           bash db/run-failback.sh "$OPERATION"
+
+      - name: Re-arm automatic DB failover after successful cutover
+        if: success() && inputs.operation == 'cutover'
+        working-directory: ${{ github.workspace }}
+        env:
+          AUTO_FAILOVER_ENABLED: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}
+          AUTO_FAILOVER_ACCEPT_DATA_LOSS: ${{ vars.DB_AUTO_FAILOVER_ACCEPT_DATA_LOSS || 'false' }}
+          DB_AUTO_FAILOVER_GITHUB_TOKEN: ${{ secrets.DB_AUTO_FAILOVER_GITHUB_TOKEN }}
+        run: bash db/auto-failover-control.sh arm

@@ -26,10 +26,19 @@ case "$FAILOVER_TYPE" in
         ;;
 esac
 
-[[ "$EXECUTION" == manual ]] || {
-    echo 'Automatic failover is not enabled yet.' >&2
-    exit 1
-}
+case "$EXECUTION" in
+    manual) ;;
+    automatic)
+        [[ "$FAILOVER_TYPE" == unplanned ]] || {
+            echo 'Automatic execution requires unplanned failover.' >&2; exit 1;
+        }
+        [[ "${AUTO_FAILOVER_ENABLED:-false}" == true &&
+           "${AUTO_FAILOVER_ACCEPT_DATA_LOSS:-false}" == true ]] || {
+            echo 'Automatic failover not explicitly enabled/accepted.' >&2; exit 1;
+        }
+        ;;
+    *) echo 'Invalid execution type.' >&2; exit 1 ;;
+esac
 
 echo "Failover Type: $FAILOVER_TYPE"
 echo "Execution: $EXECUTION"
@@ -191,6 +200,10 @@ CURRENT=$(state)
 jq -e --arg a "$RDS_APP" '.state == "NORMAL" and .secret_arn == $a' <<< "$CURRENT" >/dev/null
 SG=$(aws_region ec2 describe-security-groups --group-ids "$QUARANTINE" --query 'SecurityGroups[0]' --output json)
 jq -e '(.IpPermissions | length == 0) and (.IpPermissionsEgress | length == 0)' <<< "$SG" >/dev/null
+# Consume the one-time automatic dispatch BEFORE live preflight.
+if [[ "$EXECUTION" == automatic ]]; then
+    bash db/auto-failover-control.sh claim
+fi
 run_remote preflight 'Replica preflight SUCCESS'
 
 # Revalidate state and quarantine SG after preflight.
@@ -198,6 +211,10 @@ CURRENT=$(state)
 jq -e --arg a "$RDS_APP" '.state == "NORMAL" and .secret_arn == $a' <<< "$CURRENT" >/dev/null
 SG=$(aws_region ec2 describe-security-groups --group-ids "$QUARANTINE" --query 'SecurityGroups[0]' --output json)
 jq -e '(.IpPermissions | length == 0) and (.IpPermissionsEgress | length == 0)' <<< "$SG" >/dev/null
+
+# Manual and automatic runs invalidate any queued dispatch before changing DB state.
+# On a failure, automation remains disarmed; no automatic retry.
+bash db/auto-failover-control.sh disarm
 
 # From here on, never revert the state automatically on failure.
 set_state FAILING_OVER "$RDS_APP"

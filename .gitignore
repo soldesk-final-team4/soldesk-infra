@@ -54,3 +54,5 @@ was/.local/
 
 # Onpremise deployment
 deploy.yml
+# DB automatic failover Lambda package
+infra/aws/db-auto-failover.zip

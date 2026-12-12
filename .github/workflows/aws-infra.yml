@@ -6,6 +6,8 @@ on:
     paths:
       - "infra/aws/**"
       - "db/**"
+      - "functions/db_auto_failover/**"
+      - "tests/test_auto_failover.py"
       - "k8s/bootstrap/**"
       - ".github/workflows/aws-infra.yml"
 
@@ -14,6 +16,8 @@ on:
     paths:
       - "infra/aws/**"
       - "db/**"
+      - "functions/db_auto_failover/**"
+      - "tests/test_auto_failover.py"
       - "k8s/bootstrap/**"
       - ".github/workflows/aws-infra.yml"
 
@@ -134,7 +138,9 @@ jobs:
           bash -n db/run-failback.sh
           bash -n db/failback-mysql.sh
           bash -n db/install-db-monitoring.sh
-          python3 -m py_compile db/collect-db-metrics.py
+          python3 -m py_compile db/collect-db-metrics.py functions/db_auto_failover/handler.py
+          bash -n db/auto-failover-control.sh
+          python3 -m unittest discover -s tests -p 'test_auto_failover.py'
 
       - name: Validate EKS Bootstrap Scripts
         working-directory: ${{ github.workspace }}
@@ -165,6 +171,8 @@ jobs:
     timeout-minutes: 120
 
     env:
+      TF_VAR_enable_db_auto_failover: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}
+      TF_VAR_db_auto_failover_github_repository: ${{ github.repository }}
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
@@ -182,6 +190,7 @@ jobs:
     concurrency:
       group: terraform-aws
       cancel-in-progress: false
+      queue: max
 
     steps:
       # Destroy 실행 확인
@@ -238,6 +247,15 @@ jobs:
           inputs.operation == 'db-init'
         working-directory: ${{ github.workspace }}
         run: bash db/check-failover-state.sh allow-bootstrap
+
+      - name: Disarm automatic DB failover before changes
+        if: >-
+          github.event_name == 'push' ||
+          inputs.operation == 'apply' ||
+          inputs.operation == 'destroy' ||
+          inputs.operation == 'db-init'
+        working-directory: ${{ github.workspace }}
+        run: bash db/auto-failover-control.sh disarm
 
       # ======================================
       # 일반 Plan
@@ -431,3 +449,19 @@ jobs:
           CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
         run: |
           bash k8s/bootstrap/run-argocd-bootstrap.sh
+
+      - name: Arm automatic DB failover after successful initialization
+        if: >-
+          ${{
+            success() &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              (github.event_name == 'workflow_dispatch' && inputs.operation == 'db-init')
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AUTO_FAILOVER_ENABLED: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}
+          AUTO_FAILOVER_ACCEPT_DATA_LOSS: ${{ vars.DB_AUTO_FAILOVER_ACCEPT_DATA_LOSS || 'false' }}
+          DB_AUTO_FAILOVER_GITHUB_TOKEN: ${{ secrets.DB_AUTO_FAILOVER_GITHUB_TOKEN }}
+        run: bash db/auto-failover-control.sh arm

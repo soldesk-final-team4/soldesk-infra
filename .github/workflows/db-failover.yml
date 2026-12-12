@@ -17,6 +17,18 @@ on:
         required: true
         type: string
 
+      execution:
+        description: "manual or automatic (Lambda only)"
+        type: choice
+        options: [manual, automatic]
+        default: manual
+        required: true
+
+      dispatch_id:
+        description: "One-time automatic dispatch ID"
+        type: string
+        required: false
+
 permissions:
   contents: read
   id-token: write
@@ -26,6 +38,16 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
+      (
+        inputs.execution == 'manual' ||
+        (
+          inputs.execution == 'automatic' &&
+          inputs.failover_type == 'unplanned' &&
+          inputs.dispatch_id != '' &&
+          vars.ENABLE_DB_AUTO_FAILOVER == 'true' &&
+          vars.DB_AUTO_FAILOVER_ACCEPT_DATA_LOSS == 'true'
+        )
+      ) &&
       (
         (
           inputs.failover_type == 'planned' &&
@@ -38,11 +60,12 @@ jobs:
       )
 
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
 
     concurrency:
       group: terraform-aws
       cancel-in-progress: false
+      queue: max
 
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
@@ -63,6 +86,7 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-duration-seconds: ${{ vars.DB_FAILOVER_ROLE_DURATION_SECONDS || '3600' }}
 
       - name: Initialize Terraform backend (read outputs only)
         run: terraform -chdir=infra/aws init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"
@@ -71,6 +95,7 @@ jobs:
         run: |
           bash -n db/promote-replica.sh
           bash -n db/run-failover.sh
+          bash -n db/auto-failover-control.sh
 
       # ======================================
       # DB Failover 실행
@@ -79,7 +104,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           FAILOVER_TYPE: ${{ inputs.failover_type }}
-          EXECUTION: manual
+          EXECUTION: ${{ inputs.execution }}
+          AUTO_DISPATCH_ID: ${{ inputs.dispatch_id }}
+          AUTO_FAILOVER_ENABLED: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}
+          AUTO_FAILOVER_ACCEPT_DATA_LOSS: ${{ vars.DB_AUTO_FAILOVER_ACCEPT_DATA_LOSS || 'false' }}
           CONFIRM_FAILOVER: ${{ inputs.confirm_failover }}
         run: |
           bash db/run-failover.sh

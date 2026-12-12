@@ -22,6 +22,10 @@ cat <<'REMOTE_ENV'
 cat > /opt/sol-mysql/monitoring/collector.env <<'COLLECTOR_ENV'
 REMOTE_ENV
 printf 'AWS_REGION=%s\nRDS_ID=%s\nRDS_HOST=%s\nRDS_SECRET_ARN=%s\n' "$AWS_REGION" "$RDS_ID" "$RDS_HOST" "$RDS_SECRET_ARN"
+# Avoid a new per-instance metric series when the optional stack is disabled.
+if [[ -n "$(jq -r '.db_auto_failover_table.value // empty' <<< "$TF_OUTPUT")" ]]; then
+    printf 'REPLICA_ID=%s\n' "$ID"
+fi
 cat <<'REMOTE_FOOTER'
 COLLECTOR_ENV
 chmod 600 /opt/sol-mysql/monitoring/collector.env

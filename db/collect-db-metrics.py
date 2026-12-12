@@ -205,11 +205,38 @@ mysql --defaults-extra-file="$f" --host="$1" --port=3306 --protocol=TCP --ssl-mo
     return m
 
 
+def auto_failover_signal(m):
+    """0 healthy baseline, 1 transport-failure candidate, -1 unknown/unsafe.
+
+    RDS API must still report available so the existing controller can fence it.
+    A stopped IO thread alone is not evidence of a transport outage.
+    """
+    required = {'ReplicationDirection': 1, 'RdsStatusCode': 1,
+                'Ec2ContainerRunning': 1, 'Ec2SqlHealthy': 1, 'Ec2Writable': 0,
+                'ReplicationChannel': 1, 'ReplicationSqlHealthy': 1,
+                'ReplicationSqlError': 0}
+    if any(m.get(key) != value for key, value in required.items()):
+        return -1
+    if (m.get('RdsSqlHealthy') == 1 and m.get('RdsWritable') == 1 and
+            m.get('ReplicationIoHealthy') == 1 and m.get('ReplicationIoError') == 0):
+        return 0
+    if (m.get('RdsSqlHealthy') == 0 and m.get('ReplicationIoHealthy') == 0 and
+            m.get('ReplicationIoError') in (2002, 2003, 2013, 2055)):
+        return 1
+    return -1
+
+
 def main():
     values = collect()
     data = [{'MetricName': k, 'Dimensions': [{'Name': 'Service', 'Value': 'SOL-Dining'}],
              'Value': v, 'Unit': 'Seconds' if k in ('CollectorTimestamp', 'ReplicationLagSeconds') else 'None'}
             for k, v in values.items()]
+    # Keep existing YACE dimensions/metrics unchanged. The detector has its own series.
+    replica_id = os.environ.get('REPLICA_ID')
+    if replica_id:
+        data.append({'MetricName': 'AutoFailoverSignal',
+                     'Dimensions': [{'Name': 'ReplicaInstanceId', 'Value': replica_id}],
+                     'Value': auto_failover_signal(values), 'Unit': 'None'})
     result = aws('cloudwatch', 'put-metric-data', '--namespace',
                  NAMESPACE, '--metric-data', json.dumps(data))
     if result is None:
