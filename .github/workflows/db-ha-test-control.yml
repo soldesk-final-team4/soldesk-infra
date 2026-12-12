@@ -1,0 +1,59 @@
+name: DB HA Test Control
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [disarm, arm]
+        default: disarm
+        required: true
+      confirmation:
+        description: 'Type HA_TEST (dedicated test environment only)'
+        type: string
+        required: true
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  control:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'HA_TEST'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: terraform-aws
+      cancel-in-progress: false
+      queue: max
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+      AUTO_FAILOVER_ENABLED: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}
+      AUTO_FAILOVER_ACCEPT_DATA_LOSS: ${{ vars.DB_AUTO_FAILOVER_ACCEPT_DATA_LOSS || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+      - name: Initialize backend and verify NORMAL
+        run: |
+          terraform -chdir=infra/aws init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"
+          bash db/check-failover-state.sh
+      - name: Disarm test detector
+        if: inputs.operation == 'disarm'
+        run: bash db/auto-failover-control.sh disarm
+      - name: Arm test detector
+        if: inputs.operation == 'arm'
+        env:
+          DB_AUTO_FAILOVER_GITHUB_TOKEN: ${{ secrets.DB_AUTO_FAILOVER_GITHUB_TOKEN }}
+        run: |
+          [[ "$AUTO_FAILOVER_ENABLED" == true && "$AUTO_FAILOVER_ACCEPT_DATA_LOSS" == true ]]
+          bash db/auto-failover-control.sh arm

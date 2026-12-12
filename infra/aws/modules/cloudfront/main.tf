@@ -116,13 +116,13 @@ resource "aws_wafv2_web_acl" "web" {
         name        = "AWSManagedRulesCommonRuleSet"
         vendor_name = "AWS"
 
-        # rule_action_override {
-        #   name = "SizeRestrictions_BODY"
+        rule_action_override {
+          name = "SizeRestrictions_BODY"
 
-        #   action_to_use {
-        #     count {}
-        #   }
-        # }
+          action_to_use {
+            count {}
+          }
+        }
       }
     }
 
