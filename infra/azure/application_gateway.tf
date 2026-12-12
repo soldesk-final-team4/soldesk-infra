@@ -8,7 +8,7 @@ locals {
   # Gateway 내부 구성 요소 이름
   # TODO: Azure Portal의 실제 이름과 비교
   dr_gateway_ip_config = "appGatewayIpConfig"
-  dr_frontend_ip       = "appGwPublicFrontendIPv4"
+  dr_frontend_ip       = "appGwPublicFrontendIpIPv4"
   dr_frontend_port     = "port_80"
   dr_listener          = "dr-http-listener"
   dr_backend_pool      = "dr-web-pool"
