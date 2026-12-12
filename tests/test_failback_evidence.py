@@ -10,16 +10,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class EvidenceTests(unittest.TestCase):
     digest = 'a' * 64
+    proof = 'c' * 64
     # The supplied error. These are synthetic event rows; no AWS data is read.
     old = 'mysql-bin-changelog.000466'
     new = 'mysql-bin-changelog.000467'
-    marker = f'48992816069-1 uuid {old} 545 {digest}'
+    marker = f'48992816069-1 uuid {old} 545 {digest} {proof}'
     rotate = f'{old}\t545\tRotate\t1\t602\t{new};pos=4'
     header = f'{new}\t4\tFormat_desc\t1\t127\t8.4\n{new}\t127\tPrevious_gtids\t1\t158\t'
 
     def run_evidence(self, marker=marker, run_id='48992816069-1', file=old,
                      pos='545', seed='999-1', mode='review', digest=digest,
-                     old_events=rotate, new_events=header, uuid='uuid'):
+                     old_events=rotate, new_events=header, uuid='uuid', snapshot=proof):
         source = (ROOT / 'db/failback-mysql.sh').read_text()
         functions = source[source.index('verify_log_interval() {'):source.index('case "$MODE" in')]
         with tempfile.TemporaryDirectory() as tmp:
@@ -44,7 +45,7 @@ LOG_FILE=ec2-baseline; LOG_POS=1234
 ''' + functions + ('\ncheck_review_evidence\n[[ "$LOG_FILE" == ec2-baseline && "$LOG_POS" == 1234 ]]' if mode == 'review' else '\ncheck_seed_run_id')
             return subprocess.run(['bash', '-c', code], env=dict(os.environ,
                 REVIEW_MARKER=str(review), MARKER=str(seedfile), APPROVED_RUN_ID=run_id,
-                RDS_UUID=uuid, MOCK_POS=pos, MOCK_FILE=file, DIGEST=digest,
+                RDS_UUID=uuid, MOCK_POS=pos, MOCK_FILE=file, DIGEST=digest, SNAPSHOT_PROOF=snapshot,
                 OLD_EVENTS=old_events, NEW_EVENTS=new_events), capture_output=True, text=True)
 
     def test_review_matches_and_does_not_overwrite_seed_coord(self):
@@ -55,6 +56,75 @@ LOG_FILE=ec2-baseline; LOG_POS=1234
         result = self.run_evidence(file=self.new, pos='158')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('metadata-only', result.stdout)
+
+    def test_status_samples_legacy_review_without_showing_sql(self):
+        # Use the reported interval and synthetic events, not actual RDS contents.
+        source = (ROOT / 'db/failback-mysql.sh').read_text()
+        fn = source[source.index('review_diagnostics() {'):source.index('if [[ "$MODE" == status ]]')]
+        code = r'''set -euo pipefail
+rds_val() { printf 'mysql-bin-changelog.000486\t877\n'; }
+rds_mysql() {
+    case "$*" in
+        *"000484' FROM 545 LIMIT 16;"*) printf 'mysql-bin-changelog.000484\t545\tRotate\t1\t602\tPRIVATE\n' ;;
+        *"000485' FROM 4 LIMIT 16;"*)
+            printf 'mysql-bin-changelog.000485\t158\tQuery\t1\t249\tPRIVATE SQL\n'
+            printf 'mysql-bin-changelog.000485\t249\tTable_map\t1\t318\ttable_id: 23 (mysql.PRIVATE)\n' ;;
+        *"000486' FROM 4 LIMIT 16;"*) printf 'mysql-bin-changelog.000486\t710\tXid\t1\t877\tPRIVATE\n' ;;
+        *) exit 1 ;;
+    esac
+}
+''' + fn + '\nreview_diagnostics'
+        with tempfile.TemporaryDirectory() as tmp:
+            review = Path(tmp) / 'review'
+            review.write_text(f'49001737961-1 uuid mysql-bin-changelog.000484 545 {self.digest}\n')
+            result = subprocess.run(['bash', '-c', code], env=dict(os.environ, RDS_UUID='uuid',
+                REVIEW_MARKER=str(review), MARKER=str(Path(tmp) / 'seed')), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('000484:545 -> mysql-bin-changelog.000486:877', result.stdout)
+        for text in ('000484:545-602 Rotate', '000485:158-249 Query', 'Table_map [mysql]', '000486:710-877 Xid'):
+            self.assertIn(text, result.stdout)
+        self.assertNotIn('PRIVATE', result.stdout + result.stderr)
+
+    def test_review_starts_at_post_snapshot_coordinate(self):
+        source = (ROOT / 'db/failback-mysql.sh').read_text()
+        functions = source[source.index('verify_log_interval() {'):source.index('case "$MODE" in')]
+        modes = source[source.index('case "$MODE" in'):source.index('\nbackup)')]
+        code = r'''set -euo pipefail
+fail() { echo "$*" >&2; exit 1; }
+new_cycle_guard() { :; }
+wait_ro() { [[ "$1" == 1 ]]; }
+no_channel() { :; }
+check_schema() { :; }
+review_digest() { echo "$DIGEST"; }
+read_coord() { LOG_FILE=$POINT_FILE; LOG_POS=$POINT_POS; }
+local_mysql() { :; }
+rds_val() { echo "$RDS_UUID"; }
+rds_mysql() { [[ "$*" != *"SHOW BINLOG EVENTS"* ]] || fail 'unexpected log range'; }
+''' + functions + '\nexecute_mode() {\n' + modes + r'''
+esac
+}
+POINT_FILE=mysql-bin-changelog.000484 POINT_POS=545
+MODE=snapshot-check execute_mode
+POINT_FILE=mysql-bin-changelog.000486 POINT_POS=877
+MODE=review execute_mode
+MODE=review-check execute_mode
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            review = Path(tmp) / 'review'
+            result = subprocess.run(['bash', '-c', code], env=dict(os.environ, BASE=tmp,
+                REVIEW_MARKER=str(review), PENDING_REVIEW=str(Path(tmp) / 'pending'),
+                RUN_ID='123-1', APPROVED_RUN_ID='123-1', RDS_UUID='uuid', DIGEST=self.digest,
+                SNAPSHOT_PROOF=self.proof), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(review.read_text().split()[2:4], ['mysql-bin-changelog.000486', '877'])
+            self.assertFalse((Path(tmp) / 'pending').exists())
+
+    def test_snapshot_bound_to_review(self):
+        for proof in ('', 'd' * 64):
+            with self.subTest(proof=proof):
+                result = self.run_evidence(snapshot=proof)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('review snapshot', result.stderr)
 
     def test_reject_stale_or_malformed_evidence(self):
         for changes in (dict(run_id='124-1'), dict(uuid='other'), dict(pos='546'),
@@ -81,6 +151,7 @@ LOG_FILE=ec2-baseline; LOG_POS=1234
                 result = self.run_evidence(file=self.new, pos='158',
                     old_events=f'{self.old}\t545\t{kind}\t1\t610\tPRIVATE_ROW')
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'{self.old}:545 {kind}', result.stderr)
                 self.assertNotIn('PRIVATE_ROW', result.stderr + result.stdout)
 
     def test_seed_matches(self):

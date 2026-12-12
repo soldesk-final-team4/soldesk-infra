@@ -32,7 +32,7 @@ case "$1:$2" in
         sg=sg-recovery pg=pg
         if [[ -s "$TRACE.db" ]]; then read -r sg pg < "$TRACE.db"; fi
         cat <<JSON
-{"Engine":"mysql","EngineVersion":"8.4.13","Endpoint":{"Address":"rds.test"},"MultiAZ":false,
+{"Engine":"mysql","EngineVersion":"8.4.13","DbiResourceId":"db-original","Endpoint":{"Address":"rds.test"},"MultiAZ":false,
  "DBInstanceStatus":"available","PendingModifiedValues":{},
  "VpcSecurityGroups":[{"VpcSecurityGroupId":"$sg","Status":"active"}],
  "DBParameterGroups":[{"DBParameterGroupName":"$pg","ParameterApplyStatus":"in-sync"}]}
@@ -40,6 +40,9 @@ JSON
         ;;
     dynamodb:delete-item) echo disarm >> "$TRACE" ;;
     ssm:send-command)
+        if [[ "$*" =~ MODE=(review|review-check|backup|seed)[[:space:]] ]]; then
+            [[ "$*" =~ SNAPSHOT_PROOF=[a-f0-9]{64} ]] || exit 2
+        fi
         [[ "$*" =~ MODE=([a-z-]+) ]] || exit 2
         echo "${BASH_REMATCH[1]}" >> "$TRACE"
         echo "${BASH_REMATCH[1]}" ;;
@@ -49,8 +52,24 @@ JSON
         else
             echo '{"Status":"Success","ResponseCode":0,"StandardOutputContent":"OK"}'
         fi ;;
-    rds:create-db-snapshot) echo snapshot >> "$TRACE" ;;
-    rds:wait) echo wait-snapshot >> "$TRACE" ;;
+    rds:create-db-snapshot)
+        [[ "$6" == "sol-failback-review-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+        echo snapshot >> "$TRACE" ;;
+    rds:wait)
+        echo wait-snapshot >> "$TRACE"
+        [[ "${BREAK_AT:-}" != wait-snapshot ]] ;;
+    rds:describe-db-snapshots)
+        echo "verify-$4" >> "$TRACE"
+        [[ "${BREAK_AT:-}" != missing-snapshot ]] || exit 1
+        created='2026-12-12T00:00:00Z'
+        if [[ "${BREAK_AT:-}" == replaced-snapshot ]] && grep -qx backup "$TRACE"; then
+            created='2026-12-12T01:00:00Z'
+        fi
+        cat <<JSON
+{"DBSnapshotIdentifier":"$4","DBSnapshotArn":"arn:test:$4","DbiResourceId":"${RESOURCE:-db-original}",
+ "SnapshotType":"${TYPE:-manual}","SnapshotCreateTime":"$created","Engine":"mysql","Status":"${STATUS:-available}"}
+JSON
+        ;;
     rds:modify-db-parameter-group)
         [[ "$*" =~ ParameterValue=([01]) ]] || exit 2
         echo "ro-${BASH_REMATCH[1]}" >> "$TRACE" ;;
@@ -95,19 +114,39 @@ class ControllerTests(unittest.TestCase):
     def events(self):
         return self.trace.read_text().splitlines()
 
+    def test_review_after_snapshot(self):
+        result = self.invoke('review', APPROVED_RUN_ID='', CONFIRM_FAILBACK='', RDS_DATA_REVIEWED='false')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.events(), ['disarm', 'guard', 'ro-1', 'snapshot-check', 'snapshot',
+                                         'wait-snapshot', 'verify-sol-failback-review-101-1', 'review'])
+
+    def test_no_review_if_snapshot_fails(self):
+        result = self.invoke('review', APPROVED_RUN_ID='', CONFIRM_FAILBACK='',
+                             RDS_DATA_REVIEWED='false', BREAK_AT='wait-snapshot')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('review', self.events())
+        self.assertNotIn('ro-0', self.events())
+
+    def test_no_snapshot_if_fence_check_fails(self):
+        result = self.invoke('review', APPROVED_RUN_ID='', CONFIRM_FAILBACK='',
+                             RDS_DATA_REVIEWED='false', BREAK_AT='snapshot-check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events()[-1], 'snapshot-check')
+
     def test_prepare_order(self):
         p = self.invoke()
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.events(), ['disarm', 'guard', 'review-check', 'snapshot', 'wait-snapshot',
-                                         'backup', 'ro-0', 'seed', 'ro-1', 'confirm-ro', 'reverse-start'])
+        verify = 'verify-sol-failback-review-100-1'
+        self.assertEqual(self.events(), ['disarm', 'guard', verify, 'review-check', 'backup', verify,
+                                         'ro-0', verify, 'seed', 'ro-1', 'confirm-ro', 'reverse-start'])
 
     def test_verify_review_is_read_only(self):
         p = self.invoke('verify-review', RDS_DATA_REVIEWED='false', CONFIRM_FAILBACK='')
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.events(), ['review-check'])
+        self.assertEqual(self.events(), ['verify-sol-failback-review-100-1', 'review-check'])
 
     def test_manual_prepare_with_existing_review(self):
-        result = self.invoke(APPROVED_RUN_ID='48999265002-1')
+        result = self.invoke(APPROVED_RUN_ID='99000000001-1')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Seed run ID: 101-1', result.stdout)
         self.assertNotIn('FAILING_BACK', self.events())
@@ -152,10 +191,27 @@ class ControllerTests(unittest.TestCase):
                 self.assertNotEqual(self.invoke(op, **changes).returncode, 0)
         self.assertEqual(self.events(), [])
 
-    def test_stale_review_stops_before_snapshot(self):
+    def test_stale_review_stops_before_backup(self):
         p = self.invoke(BREAK_AT='review-check')
         self.assertNotEqual(p.returncode, 0)
-        self.assertEqual(self.events(), ['disarm', 'guard', 'review-check'])
+        self.assertEqual(self.events(), ['disarm', 'guard', 'verify-sol-failback-review-100-1', 'review-check'])
+
+    def test_snapshot_replacement_detected_before_enabling_writes(self):
+        p = self.invoke(BREAK_AT='replaced-snapshot')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('Snapshot identity changed', p.stderr)
+        self.assertIn('backup', self.events())
+        self.assertNotIn('ro-0', self.events())
+
+    def test_no_fallback_if_review_snapshot_is_missing_or_invalid(self):
+        for changes in [dict(BREAK_AT='missing-snapshot'), dict(RESOURCE='db-wrong'),
+                        dict(STATUS='creating'), dict(TYPE='automated')]:
+            with self.subTest(changes=changes):
+                p = self.invoke(**changes)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertNotIn('snapshot', self.events())
+                self.assertNotIn('backup', self.events())
+                self.assertNotIn('ro-0', self.events())
 
     def test_failed_backup_does_not_open_writes(self):
         p = self.invoke(BREAK_AT='backup')
@@ -166,7 +222,7 @@ class ControllerTests(unittest.TestCase):
     def test_seed_failure_restores_fence_and_remains_failed(self):
         p = self.invoke(BREAK_AT='seed')
         self.assertNotEqual(p.returncode, 0)
-        self.assertEqual(self.events()[-4:], ['ro-0', 'seed', 'ro-1', 'confirm-ro'])
+        self.assertEqual(self.events()[-5:], ['ro-0', 'verify-sol-failback-review-100-1', 'seed', 'ro-1', 'confirm-ro'])
         self.assertNotIn('UNCONFIRMED', p.stderr)
 
     def test_failed_restore_reports_unconfirmed(self):

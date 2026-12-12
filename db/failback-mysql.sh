@@ -10,6 +10,8 @@ MARKER=$BASE/failback-prepare-started
 READY=$BASE/failback-reverse-ready
 FENCED=$BASE/failback-fenced
 REVIEW_MARKER=$BASE/failback-review-ready
+PENDING_REVIEW=$BASE/failback-snapshot-pending
+SNAPSHOT_PROOF=${SNAPSHOT_PROOF:-}
 APPROVED_RUN_ID=${APPROVED_RUN_ID:-}
 fail() { echo "ERROR: $*" >&2; exit 1; }
 [[ "$RDS_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Invalid arguments.'
@@ -64,9 +66,16 @@ local_status() {
         if [[ -e "$BASE/$f" ]]; then echo "Marker: $f"; fi
     done
     if [[ -s "$REVIEW_MARKER" ]]; then
-        read -r review_id _ _ _ digest < "$REVIEW_MARKER"
-        if [[ -z "$digest" ]]; then echo 'Legacy review. Run a fresh review before prepare.'; fi
+        read -r review_id _ _ _ _ proof < "$REVIEW_MARKER"
+        if [[ "$proof" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Review snapshot: sol-failback-review-$review_id"
+        elif [[ ! -e "$MARKER" ]]; then
+            echo 'Legacy review. Run a new review with a snapshot before prepare.'
+        fi
         echo "Review ID: $review_id"
+    fi
+    if [[ -s "$PENDING_REVIEW" && ! -e "$REVIEW_MARKER" ]]; then
+        echo 'No completed review. Inspect the last snapshot operation before starting another review.'
     fi
     if [[ -s "$MARKER" ]]; then echo "Seed run ID: $(cat "$MARKER")"; fi
 }
@@ -86,11 +95,46 @@ EC2_UUID=$(local_val 'SELECT @@server_uuid;')
 RDS_UUID=$(rds_val 'SELECT @@server_uuid;')
 [[ -n "$EC2_UUID" && -n "$RDS_UUID" && "$EC2_UUID" != "$RDS_UUID" ]] || fail 'Source and target identity not distinct.'
 [[ "$(local_val 'SELECT @@server_id;')" == 2002 && "$(rds_val 'SELECT @@server_id;')" != 2002 ]] || fail 'Wrong DB server.'
+# Sample a failed interval for diagnostics. Never print event payloads, queries
+# or table names. This output is bounded and cannot authorize any operation.
+review_diagnostics() {
+    local rid uuid src pos rest dst end prefix num last i file first
+    [[ -s "$REVIEW_MARKER" && ! -e "$MARKER" ]] || return 0
+    read -r rid uuid src pos rest < "$REVIEW_MARKER" || return 0
+    [[ "$uuid" == "$RDS_UUID" && "$src" =~ ^([a-zA-Z0-9._-]+)[.]([0-9]{6,10})$ ]] || return 0
+    prefix=${BASH_REMATCH[1]} num=$((10#${BASH_REMATCH[2]}))
+    [[ "$pos" =~ ^[0-9]{1,10}$ && "$rid" =~ ^[0-9]+-[0-9]+$ ]] || return 0
+    read -r dst end rest <<< "$(rds_val 'SHOW BINARY LOG STATUS;')"
+    [[ "${dst%.*}" == "$prefix" && "${dst##*.}" =~ ^[0-9]{6,10}$ && "$end" =~ ^[0-9]+$ ]] || return 0
+    [[ "$src:$pos" != "$dst:$end" ]] || return 0
+    last=$((10#${dst##*.}))
+    echo "Review $rid: $src:$pos -> $dst:$end (sample only, up to 4 files x 16 events)"
+    for ((i=num; i<=last && i<num+4; i++)); do
+        printf -v file '%s.%06d' "$prefix" "$i"
+        first=4
+        if (( i == num )); then first=$pos; fi
+        if ! rds_mysql --quick -N -B -e "SHOW BINLOG EVENTS IN '$file' FROM $first LIMIT 16;" 2>/dev/null |
+            awk -F '\t' -v f="$file" '
+              NF==6 && $1==f && $2~/^[0-9]+$/ && $3~/^[A-Za-z0-9_]+$/ && $5~/^[0-9]+$/ {
+                scope=""
+                if ($3=="Table_map") {
+                    if ($6 ~ /^table_id: [0-9]+ \(soldining\./) scope=" [soldining]"
+                    else if ($6 ~ /^table_id: [0-9]+ \(mysql\./) scope=" [mysql]"
+                    else scope=" [other/unknown]"
+                }
+                print f ":" $2 "-" $5, $3 scope
+              }'; then
+            echo "Could not inspect $file. Check log retention and read permissions."
+        fi
+    done
+    return 0
+}
 if [[ "$MODE" == status ]]; then
     local_status
     echo '===== RDS ====='
     rds_mysql -e 'SELECT @@version,@@server_uuid,@@server_id,@@read_only,@@super_read_only,@@log_bin; SHOW BINARY LOG STATUS;'
     show_status "$(rds_mysql -e 'SHOW REPLICA STATUS\G')"
+    review_diagnostics
     exit 0
 fi
 [[ -s "$BASE/replication-complete" && "$(cat "$BASE/replication-complete")" == "$RDS_UUID" ]] ||
@@ -344,7 +388,7 @@ verify_log_interval() {
     [[ "$start" =~ ^[1-9][0-9]{0,9}$ && "$end" =~ ^[1-9][0-9]{0,9}$ &&
        "$start" -ge 4 && "$end" -ge 4 ]] || fail 'Invalid review positions.'
     if [[ "$src" == "$dst" ]]; then
-        [[ "$start" == "$end" ]] || fail 'Old RDS position changed within the reviewed file. Reconcile and review again.'
+        [[ "$start" == "$end" ]] || fail 'Old RDS position changed within the reviewed file. Run status to inspect events and reconcile before a new review.'
         return 0
     fi
     [[ "${dst%.*}" == "$prefix" && "${dst##*.}" =~ ^[0-9]{6,10}$ ]] ||
@@ -371,11 +415,15 @@ verify_log_interval() {
                 if (NR == 1 && header) ok=($3 == "Format_desc")
                 else if (NR == 2 && header) ok=($3 == "Previous_gtids")
                 else ok=(target != "" && NR == header+1 && $3 == "Rotate" && $6 == target ";pos=4")
-                if (!ok) {bad=1; exit}
+                if (!ok) {
+                    if ($3 ~ /^[A-Za-z0-9_]+$/ && $2 ~ /^[0-9]+$/)
+                        print "Unexpected binlog event at " file ":" $2, $3 > "/dev/stderr"
+                    bad=1; exit
+                }
                 pos=$5
             }
             END {exit (bad || NR != header+(target != "") || (target == "" && pos != last))}'; then
-            fail "Cannot prove rotation only at $src:$from. Inspect old RDS writes or missing logs and review again."
+            fail "Cannot prove rotation only from $src:$from. Run status. Inspect old RDS writes or missing logs before a new review."
         fi
         [[ -n "$next_file" ]] || break
         src=$next_file from=4
@@ -386,14 +434,16 @@ verify_log_interval() {
 
 # Keep these local: seed uses LOG_FILE/LOG_POS for the EC2 source.
 check_review_evidence() {
-    local review_id uuid file pos digest extra LOG_FILE LOG_POS current
+    local review_id uuid file pos digest proof extra LOG_FILE LOG_POS current
     [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$REVIEW_MARKER" ]] ||
         fail 'Missing review ID or evidence.'
-    read -r review_id uuid file pos digest extra < "$REVIEW_MARKER"
+    read -r review_id uuid file pos digest proof extra < "$REVIEW_MARKER"
     [[ "$review_id" == "$APPROVED_RUN_ID" && "$uuid" == "$RDS_UUID" && -z "$extra" ]] ||
         fail 'Review ID or old RDS identity changed.'
     [[ "$digest" =~ ^[0-9a-f]{64}$ && $(wc -l < "$REVIEW_MARKER") == 1 ]] ||
         fail 'Legacy or invalid review. Run a new review to capture the soldining digest.'
+    [[ "$proof" =~ ^[0-9a-f]{64}$ && "$proof" == "$SNAPSHOT_PROOF" ]] ||
+        fail 'Missing or changed review snapshot. Inspect and run a new review.'
     check_schema rds_val
     current=$(review_digest) || fail 'Cannot fingerprint old RDS.'
     [[ "$current" == "$digest" ]] || fail 'Old RDS rows or schema changed. Reconcile and review again.'
@@ -415,10 +465,33 @@ confirm-ro)
     wait_ro 1
     echo 'RDS read_only=1 confirmed by SQL.'
     ;;
+snapshot-check)
+    new_cycle_guard
+    wait_ro 1; no_channel rds_mysql
+    check_schema local_val; check_schema rds_val
+    before=$(review_digest) || fail 'Cannot fingerprint soldining before snapshot.'
+    wait_ro 1; no_channel rds_mysql
+    # Preserve the previous coordinates for diagnosis, but never allow them
+    # to authorize a restore once another snapshot has been requested.
+    if [[ -e "$REVIEW_MARKER" || -e "$PENDING_REVIEW" ]]; then
+        install -d -m 700 "$BASE/failback-reviews"
+        archive="$BASE/failback-reviews/before-$RUN_ID"
+        mkdir -m 700 "$archive"
+        for previous in "$REVIEW_MARKER" "$PENDING_REVIEW"; do
+            if [[ -e "$previous" ]]; then mv "$previous" "$archive/"; fi
+        done
+    fi
+    printf '%s %s %s\n' "$RUN_ID" "$RDS_UUID" "$before" > "$PENDING_REVIEW.new"
+    mv "$PENDING_REVIEW.new" "$PENDING_REVIEW"
+    echo 'RDS fenced and soldining fingerprint recorded before snapshot.'
+    ;;
 review)
     new_cycle_guard
-    # A failed or interrupted new review must not leave prior evidence valid.
-    rm -f "$REVIEW_MARKER"
+    [[ -s "$PENDING_REVIEW" && ! -e "$REVIEW_MARKER" && "$SNAPSHOT_PROOF" =~ ^[0-9a-f]{64}$ ]] ||
+        fail 'Missing pre-snapshot evidence or verified snapshot.'
+    read -r pending_id pending_uuid before extra < "$PENDING_REVIEW"
+    [[ "$pending_id" == "$RUN_ID" && "$pending_uuid" == "$RDS_UUID" &&
+       "$before" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] || fail 'Snapshot run or RDS UUID changed.'
     wait_ro 1
     no_channel rds_mysql
     check_schema local_val; check_schema rds_val
@@ -433,11 +506,14 @@ review)
         grep -E '^[[:space:]]*(Relay_Source_Log_File|Exec_Source_Log_Pos):' "$BASE/pre-promotion-status.txt" || true
     fi
     REVIEW_DIGEST=$(review_digest) || fail 'Unable to capture complete RDS review digest.'
+    [[ "$REVIEW_DIGEST" == "$before" ]] || fail 'Old RDS soldining changed during snapshot. Reconcile before a new review.'
+    echo 'Pre/post snapshot soldining digests match. Recording post-snapshot coordinates.'
     wait_ro 1; no_channel rds_mysql
     read_coord rds_val
     verify_log_interval "$REVIEW_START_FILE" "$REVIEW_START_POS" "$LOG_FILE" "$LOG_POS"
-    printf '%s %s %s %s %s\n' "$RUN_ID" "$RDS_UUID" "$LOG_FILE" "$LOG_POS" "$REVIEW_DIGEST" > "$REVIEW_MARKER.new"
+    printf '%s %s %s %s %s %s\n' "$RUN_ID" "$RDS_UUID" "$LOG_FILE" "$LOG_POS" "$REVIEW_DIGEST" "$SNAPSHOT_PROOF" > "$REVIEW_MARKER.new"
     mv "$REVIEW_MARKER.new" "$REVIEW_MARKER"
+    rm -f "$PENDING_REVIEW"
     echo "Review ID: $RUN_ID (RDS fingerprint recorded. Reconcile RDS-only data separately.)"
     ;;
 review-check)

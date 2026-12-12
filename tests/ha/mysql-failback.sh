@@ -101,11 +101,32 @@ remote() {
     MODE=$1 RUN_ID=$2 APPROVED_RUN_ID=${3:-} bash "$work/remote"
 }
 remote guard 100-1
+export SNAPSHOT_PROOF
+SNAPSHOT_PROOF=$(printf 'snapshot-100' | sha256sum | cut -d' ' -f1)
+remote snapshot-check 90-1
+sql "$rds" "UPDATE soldining.restaurants SET name='during snapshot' WHERE id=1;"
+if remote review 90-1 > "$work/blocked" 2>&1; then exit 1; fi
+grep -Fq 'soldining changed during snapshot' "$work/blocked"
+[[ ! -e "$TEST_BASE/failback-review-ready" ]]
+echo 'PASS: changed business data during simulated snapshot blocked.'
+sql "$rds" "UPDATE soldining.restaurants SET name='한식' WHERE id=1;"
+remote snapshot-check 100-1
+[[ -s "$TEST_BASE/failback-reviews/before-100-1/failback-snapshot-pending" ]]
+# Simulate non-business writes and rotations during the snapshot window.
+sql "$rds" "FLUSH BINARY LOGS; CREATE DATABASE sample_admin;
+    CREATE TABLE sample_admin.events(id INT PRIMARY KEY);
+    FLUSH BINARY LOGS; INSERT INTO sample_admin.events VALUES (1);"
 remote review 100-1
+read -r reviewed_file reviewed_pos _ <<< "$(sql "$rds" 'SHOW BINARY LOG STATUS;')"
+grep -Fq " $reviewed_file $reviewed_pos " "$TEST_BASE/failback-review-ready"
+echo 'PASS: review anchored after both rotations and non-business events.'
 sql "$rds" 'FLUSH BINARY LOGS; FLUSH BINARY LOGS;'
 remote review-check 101-1 100-1
 # An update without a row-count change must not be confused with a rotation.
 sql "$rds" "UPDATE soldining.restaurants SET name='changed' WHERE id=1; FLUSH BINARY LOGS;"
+remote status 101-1 > "$work/status"
+grep -Fq '[soldining]' "$work/status"
+if grep -qE 'PRIVATE_ROW|changed|UPDATE soldining' "$work/status"; then exit 1; fi
 if remote review-check 101-1 100-1 > "$work/blocked" 2>&1; then exit 1; fi
 grep -Fq 'rows or schema changed' "$work/blocked"
 echo 'PASS: same-count row mutation blocked.'
@@ -114,6 +135,10 @@ sql "$rds" "UPDATE soldining.restaurants SET name='한식' WHERE id=1; FLUSH BIN
 if remote review-check 101-1 100-1 > "$work/blocked" 2>&1; then exit 1; fi
 grep -Fq 'Cannot prove rotation only' "$work/blocked"
 echo 'PASS: reverted transaction in intermediate log blocked.'
+remote snapshot-check 110-1
+[[ -s "$TEST_BASE/failback-reviews/before-110-1/failback-review-ready" ]]
+[[ ! -e "$TEST_BASE/failback-review-ready" ]]
+SNAPSHOT_PROOF=$(printf 'snapshot-110' | sha256sum | cut -d' ' -f1)
 remote review 110-1
 sql "$ec2" "UPDATE soldining.restaurants SET name='EC2 baseline' WHERE id=1;"
 sql "$rds" 'FLUSH BINARY LOGS;'

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Review, verify review (read-only), prepare, check status, resume reverse or cutover"
+        description: "Review creates a manual RDS snapshot. Verify-review checks it. Prepare restores soldining."
         required: true
         type: choice
         default: status

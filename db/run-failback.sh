@@ -10,6 +10,7 @@ REVIEWED=${RDS_DATA_REVIEWED:-false}
 CONFIRM=${CONFIRM_FAILBACK:-}
 APPROVED_RUN_ID=${APPROVED_RUN_ID:-}
 AUTO_SOURCE_RUN_ID=${AUTO_SOURCE_RUN_ID:-}
+SNAPSHOT_PROOF=''
 # Keep the manual main-branch and first-attempt guards for database changes.
 case "$OP" in
     prepare|cutover|resume-reverse)
@@ -144,10 +145,35 @@ check_recovery_sg() {
        and (.[0].UserIdGroupPairs|length)==1 and .[0].UserIdGroupPairs[0].GroupId==$sg;
       (.IpPermissions|valid) and (.IpPermissionsEgress|valid)' <<< "$j" >/dev/null || fail 'Recovery SG is not isolated as expected.'
 }
+# Pin the specific manual snapshot to the review, including its creation time.
+# Never accept an arbitrary snapshot name from workflow inputs.
+verify_snapshot() {
+    local review=$1 j resource snapshot fingerprint
+    [[ "$review" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Invalid snapshot review ID.'
+    SNAPSHOT="sol-failback-review-$review"
+    j=$(rds_json)
+    check_rds "$j"
+    resource=$(jq -er '.DbiResourceId | select(type=="string" and length>0)' <<< "$j") ||
+        fail 'Missing RDS resource identity.'
+    snapshot=$(aws_region rds describe-db-snapshots --db-snapshot-identifier "$SNAPSHOT" \
+        --query 'DBSnapshots[0]' --output json) ||
+        fail "Cannot read $SNAPSHOT. Check access or run a new review for a legacy ID."
+    fingerprint=$(jq -ce --arg name "$SNAPSHOT" --arg resource "$resource" '
+        select(.DBSnapshotIdentifier==$name and .DbiResourceId==$resource
+          and .Status=="available" and .SnapshotType=="manual" and .Engine=="mysql"
+          and (.DBSnapshotArn | type=="string" and length>0)
+          and (.SnapshotCreateTime | type=="string" and length>0))
+        | [.DBSnapshotArn, .DbiResourceId, .SnapshotCreateTime]' <<< "$snapshot" |
+        sha256sum | cut -d' ' -f1) || fail "Snapshot $SNAPSHOT unavailable or wrong RDS source."
+    [[ -z "$SNAPSHOT_PROOF" || "$SNAPSHOT_PROOF" == "$fingerprint" ]] ||
+        fail 'Snapshot identity changed during prepare.'
+    SNAPSHOT_PROOF=$fingerprint
+    echo "Verified review snapshot: $SNAPSHOT"
+}
 run_remote() {
     local mode=$1 command params id result status i
-    command=$(printf '#!/bin/bash\nexport AWS_REGION=%q RDS_HOST=%q REPLICA_IP=%q RDS_SECRET_ARN=%q RDS_APP_SECRET_ARN=%q FORWARD_SECRET=%q REVERSE_SECRET=%q MODE=%q RUN_ID=%q APPROVED_RUN_ID=%q\n' \
-      "$AWS_REGION" "$RDS_HOST" "$EC2_IP" "$RDS_ADMIN" "$RDS_APP" "$FORWARD_SECRET" "$REVERSE_SECRET" "$mode" "$RUN_ID" "$APPROVED_RUN_ID"; cat db/failback-mysql.sh)
+    command=$(printf '#!/bin/bash\nexport AWS_REGION=%q RDS_HOST=%q REPLICA_IP=%q RDS_SECRET_ARN=%q RDS_APP_SECRET_ARN=%q FORWARD_SECRET=%q REVERSE_SECRET=%q MODE=%q RUN_ID=%q APPROVED_RUN_ID=%q SNAPSHOT_PROOF=%q\n' \
+      "$AWS_REGION" "$RDS_HOST" "$EC2_IP" "$RDS_ADMIN" "$RDS_APP" "$FORWARD_SECRET" "$REVERSE_SECRET" "$mode" "$RUN_ID" "$APPROVED_RUN_ID" "$SNAPSHOT_PROOF"; cat db/failback-mysql.sh)
     params=$(jq -cn --arg c "$command" '{commands:[$c],executionTimeout:["1800"]}')
     id=$(aws_region ssm send-command --instance-ids "$EC2_ID" --document-name AWS-RunShellScript \
       --parameters "$params" --timeout-seconds 120 --query Command.CommandId --output text)
@@ -215,6 +241,7 @@ verify-review)
     [[ -n "$RECOVERY_PG" ]] || fail 'Missing recovery parameter group.'
     check_recovery_sg
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    verify_snapshot "$APPROVED_RUN_ID"
     run_remote review-check
     echo 'Read-only preflight passed. EC2 remains primary. This does not authorize prepare.'
     ;;
@@ -260,26 +287,36 @@ review|prepare)
     fi
 
     if [[ "$OP" == review ]]; then
+        # Snapshot activity may rotate logs and generate database events.
+        # Compare business data across that window, then start a NEW review.
+        expect_state EC2_PRIMARY "$EC2_APP"
+        check_recovery_sg
+        run_remote snapshot-check
+        SNAPSHOT="sol-failback-review-$RUN_ID"
+        echo "Creating isolated RDS snapshot before recording review: $SNAPSHOT"
+        aws_region rds create-db-snapshot --db-instance-identifier "$RDS_ID" --db-snapshot-identifier "$SNAPSHOT" >/dev/null
+        aws_region rds wait db-snapshot-available --db-snapshot-identifier "$SNAPSHOT"
+        wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+        expect_state EC2_PRIMARY "$EC2_APP"
+        check_recovery_sg
+        verify_snapshot "$RUN_ID"
         run_remote review
         echo "Review ID: $RUN_ID"
         echo 'REVIEW REQUIRED: reconcile any old-RDS-only transactions before replacement.'
         echo 'EC2 remains primary. No data was replaced.'
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            printf '### RDS recovery review ready\n- Review ID: %s\n- Run verify-review with this ID. Reconcile old RDS data before running prepare.\n' "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+            printf '### RDS recovery review ready\n- Review ID: %s\n- Snapshot: %s\n- Run verify-review with this ID. Reconcile old RDS data before running prepare.\n' "$RUN_ID" "$SNAPSHOT" >> "$GITHUB_STEP_SUMMARY"
         fi
         exit 0
     fi
+    verify_snapshot "$APPROVED_RUN_ID"
     run_remote review-check
-    SNAPSHOT="sol-failback-$RUN_ID"
-    echo "Creating pre-restore snapshot: $SNAPSHOT"
-    aws_region rds create-db-snapshot --db-instance-identifier "$RDS_ID" --db-snapshot-identifier "$SNAPSHOT" >/dev/null
-    aws_region rds wait db-snapshot-available --db-snapshot-identifier "$SNAPSHOT"
-    echo "Snapshot available: $SNAPSHOT"
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     expect_state EC2_PRIMARY "$EC2_APP"
-    # Revalidate the review after the snapshot and stage both backups while fenced.
+    # Stage both logical backups while RDS is still fenced.
     check_recovery_sg
     run_remote backup
+    verify_snapshot "$APPROVED_RUN_ID"
     expect_state EC2_PRIMARY "$EC2_APP"
     check_recovery_sg
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
@@ -288,6 +325,7 @@ review|prepare)
     trap 'exit 143' TERM
     set_group_ro 0
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    verify_snapshot "$APPROVED_RUN_ID"
     expect_state EC2_PRIMARY "$EC2_APP"
     check_recovery_sg
     run_remote seed
