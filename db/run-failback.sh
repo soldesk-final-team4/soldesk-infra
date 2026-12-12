@@ -8,6 +8,17 @@ export AWS_REGION
 OP=${1:-status}
 REVIEWED=${RDS_DATA_REVIEWED:-false}
 CONFIRM=${CONFIRM_FAILBACK:-}
+APPROVED_RUN_ID=${APPROVED_RUN_ID:-}
+APPROVED_REVIEWER=${APPROVED_REVIEWER:-}
+AUTO_SOURCE_RUN_ID=${AUTO_SOURCE_RUN_ID:-}
+# Destructive operations must come from an approved workflow, not an old CLI invocation.
+# This is defense in depth: the workflow verifies GitHub's actual approval history.
+case "$OP" in
+    prepare|cutover|resume-reverse)
+        [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
+           -n "$APPROVED_REVIEWER" ]] || { echo 'Verified administrator approval required.' >&2; exit 1; }
+        ;;
+esac
 PARAMETER=/soldesk/db/failover-state
 NORMAL_PG=default.mysql8.4
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -132,8 +143,8 @@ check_recovery_sg() {
 }
 run_remote() {
     local mode=$1 command params id result status i
-    command=$(printf '#!/bin/bash\nexport AWS_REGION=%q RDS_HOST=%q REPLICA_IP=%q RDS_SECRET_ARN=%q RDS_APP_SECRET_ARN=%q FORWARD_SECRET=%q REVERSE_SECRET=%q MODE=%q RUN_ID=%q\n' \
-      "$AWS_REGION" "$RDS_HOST" "$EC2_IP" "$RDS_ADMIN" "$RDS_APP" "$FORWARD_SECRET" "$REVERSE_SECRET" "$mode" "$RUN_ID"; cat db/failback-mysql.sh)
+    command=$(printf '#!/bin/bash\nexport AWS_REGION=%q RDS_HOST=%q REPLICA_IP=%q RDS_SECRET_ARN=%q RDS_APP_SECRET_ARN=%q FORWARD_SECRET=%q REVERSE_SECRET=%q MODE=%q RUN_ID=%q APPROVED_RUN_ID=%q\n' \
+      "$AWS_REGION" "$RDS_HOST" "$EC2_IP" "$RDS_ADMIN" "$RDS_APP" "$FORWARD_SECRET" "$REVERSE_SECRET" "$mode" "$RUN_ID" "$APPROVED_RUN_ID"; cat db/failback-mysql.sh)
     params=$(jq -cn --arg c "$command" '{commands:[$c],executionTimeout:["1800"]}')
     id=$(aws_region ssm send-command --instance-ids "$EC2_ID" --document-name AWS-RunShellScript \
       --parameters "$params" --timeout-seconds 120 --query Command.CommandId --output text)
@@ -170,15 +181,26 @@ status)
         run_remote local-status
     fi
     ;;
-prepare)
-    [[ "$CONFIRM" == PREPARE ]] || fail 'Type PREPARE.'
+review|prepare)
+    if [[ "$OP" == prepare ]]; then
+        [[ "$CONFIRM" == PREPARE && "$REVIEWED" == true &&
+           "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Approved review ID and data reconciliation required.'
+    else
+        [[ "$REVIEWED" != true ]] || fail 'Review must not authorize replacement.'
+    fi
     expect_state EC2_PRIMARY "$EC2_APP"
+    if [[ -n "$AUTO_SOURCE_RUN_ID" ]]; then
+        [[ "$OP" == review && "$AUTO_SOURCE_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Invalid automatic recovery source.'
+        jq -e --arg run "$AUTO_SOURCE_RUN_ID" '.failover_run_id == $run' <<< "$(state)" >/dev/null ||
+            fail 'Stale failover event or no matching successful promotion.'
+    fi
     [[ -n "$RECOVERY_PG" ]] || fail 'Recovery parameter group missing in Terraform outputs.'
+    bash db/auto-failover-control.sh disarm
     check_recovery_sg
     run_remote guard
     j=$(rds_json); check_rds "$j"
     if [[ "$REVIEWED" == true ]]; then
-        sg_is "$RECOVERY" <<< "$j" && jq -e --arg pg "$RECOVERY_PG" '.DBInstanceStatus=="available" and .DBParameterGroups[0].DBParameterGroupName==$pg and .DBParameterGroups[0].ParameterApplyStatus=="in-sync"' <<< "$j" >/dev/null || fail 'Run prepare with review unchecked first; inspect old RDS before authorizing replacement.'
+        sg_is "$RECOVERY" <<< "$j" && jq -e --arg pg "$RECOVERY_PG" '.DBInstanceStatus=="available" and .DBParameterGroups[0].DBParameterGroupName==$pg and .DBParameterGroups[0].ParameterApplyStatus=="in-sync"' <<< "$j" >/dev/null || fail 'Run review first; reconcile old RDS before authorizing replacement.'
     fi
     if [[ $(jq -r .DBInstanceStatus <<< "$j") == stopped ]]; then
         sg_is "$QUARANTINE" <<< "$j" || fail 'Stopped RDS not quarantined.'
@@ -191,12 +213,17 @@ prepare)
     # Review phase stays read-only; EC2 remains the only writer.
     set_group_ro 1
     change_config "$RECOVERY" "$RECOVERY_PG"
-    run_remote review
-    if [[ "$REVIEWED" != true ]]; then
+    if [[ "$OP" == review ]]; then
+        run_remote review
+        echo "Review ID: $RUN_ID"
         echo 'REVIEW REQUIRED: reconcile any old-RDS-only transactions before replacement.'
-        echo 'Run prepare again with rds_data_reviewed=true only after review. No data was replaced.'
+        echo 'EC2 remains primary. No data was replaced.'
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            printf '### RDS recovery review ready\n- Review ID: `%s`\n- EC2 remains primary. Reconcile old RDS data before approving prepare.\n' "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+        fi
         exit 0
     fi
+    run_remote review-check
     SNAPSHOT="sol-failback-$RUN_ID"
     echo "Creating pre-restore snapshot: $SNAPSHOT"
     aws_region rds create-db-snapshot --db-instance-identifier "$RDS_ID" --db-snapshot-identifier "$SNAPSHOT" >/dev/null
@@ -204,6 +231,7 @@ prepare)
     echo "Snapshot available: $SNAPSHOT"
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     expect_state EC2_PRIMARY "$EC2_APP"
+    run_remote review-check
     set_group_ro 0
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     run_remote seed
@@ -212,14 +240,19 @@ prepare)
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     run_remote reverse-start
     echo 'Reverse CDC ready. EC2_PRIMARY remains active.'
+    echo "Seed run ID: $RUN_ID"
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        printf '### Reverse CDC ready\n- Seed run ID: `%s`\n- EC2 remains primary. Approve cutover separately.\n- Backup snapshot: `%s`\n' "$RUN_ID" "$SNAPSHOT" >> "$GITHUB_STEP_SUMMARY"
+    fi
     ;;
 cutover)
-    [[ "$CONFIRM" == FAILBACK ]] || fail 'Type FAILBACK.'
+    [[ "$CONFIRM" == FAILBACK && "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Type FAILBACK and supply approved seed run ID.'
     expect_state EC2_PRIMARY "$EC2_APP"
     [[ -n "$RECOVERY_PG" ]] || fail 'Missing recovery parameter group.'
     check_recovery_sg
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
     run_remote cutover-check
+    bash db/auto-failover-control.sh disarm
     set_state FAILING_BACK "$EC2_APP"
     # Application cache TTL is 5s; the DB fence also blocks cached/in-flight writers.
     sleep 7
@@ -243,6 +276,7 @@ resume-reverse)
         fail 'Missing recovery parameter group.'
     check_recovery_sg
     wait_config "$RECOVERY" "$RECOVERY_PG" in-sync
+    bash db/auto-failover-control.sh disarm
     # 기존 seed 실행 ID 재사용
     RUN_ID="$CONFIRM"
     echo "Resuming reverse CDC from seed run: $RUN_ID"
@@ -252,5 +286,5 @@ resume-reverse)
     run_remote reverse-start
     echo 'Reverse CDC ready. EC2_PRIMARY remains active.'
     ;;    
-*) fail 'Expected prepare, status or cutover.' ;;
+*) fail 'Expected review, prepare, status, resume-reverse or cutover.' ;;
 esac

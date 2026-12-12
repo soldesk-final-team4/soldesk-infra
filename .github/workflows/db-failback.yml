@@ -1,76 +1,145 @@
 name: DB Failback
+run-name: DB Failback - ${{ github.event_name == 'workflow_run' && 'automatic review' || inputs.operation }} ${{ inputs.approved_run_id }}
 
 on:
+  workflow_run:
+    workflows: [DB Failover]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       operation:
-        description: "Failback operation"
+        description: "Review, approve seed, check status, resume reverse or approve cutover"
         required: true
         type: choice
         default: status
         options:
+          - review
           - prepare
           - status
           - resume-reverse
           - cutover
-
       confirm_failback:
-        description: "Type PREPARE, FAILBACK or original seed run ID"
+        description: "PREPARE / FAILBACK / original seed run ID (resume-reverse)"
         required: false
         type: string
-
+      approved_run_id:
+        description: "Review ID for prepare; seed run ID for cutover"
+        required: false
+        type: string
       rds_data_reviewed:
-        description: "Old RDS-only transactions reconciled; authorize RDS business DB replacement"
+        description: "Old RDS-only data reconciled; authorize RDS business DB replacement"
         required: false
         type: boolean
         default: false
 
 permissions:
   contents: read
-  id-token: write
+  actions: read
 
 jobs:
-  failback:
-    if: github.ref == 'refs/heads/main'
-
+  request:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event == 'workflow_dispatch' &&
+        vars.ENABLE_DB_AUTO_FAILBACK_PREPARE != 'false'))
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate request and approval configuration
+        env:
+          OPERATION: ${{ github.event_name == 'workflow_run' && 'review' || inputs.operation }}
+          CONFIRMATION: ${{ inputs.confirm_failback }}
+          APPROVED_RUN_ID: ${{ inputs.approved_run_id }}
+          RDS_DATA_REVIEWED: ${{ inputs.rds_data_reviewed || 'false' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            review|status)
+              [[ "$RDS_DATA_REVIEWED" != true ]]
+              ;;
+            prepare)
+              [[ "$CONFIRMATION" == PREPARE && "$RDS_DATA_REVIEWED" == true ]]
+              [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]]
+              ;;
+            cutover)
+              [[ "$CONFIRMATION" == FAILBACK && "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]]
+              ;;
+            resume-reverse)
+              [[ "$CONFIRMATION" =~ ^[0-9]+-[0-9]+$ ]]
+              ;;
+            *) exit 1 ;;
+          esac
+          case "$OPERATION" in
+            prepare|cutover|resume-reverse)
+              [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+              bash db/verify-failback-approval.sh config
+              ;;
+          esac
 
+  approval:
+    needs: request
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["prepare","cutover","resume-reverse"]'), inputs.operation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # This job has no AWS OIDC permission and holds no terraform-aws lock.
+    environment: db-failback-approval
+    steps:
+      - name: Administrator approval received
+        run: echo 'Approval gate released; execution job verifies the actual review history.'
+
+  failback:
+    needs: [request, approval]
+    if: >-
+      !cancelled() && needs.request.result == 'success' &&
+      (needs.approval.result == 'success' ||
+       (needs.approval.result == 'skipped' &&
+        (github.event_name == 'workflow_run' || inputs.operation == 'review' || inputs.operation == 'status')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     concurrency:
       group: terraform-aws
       cancel-in-progress: false
       queue: max
-
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
-
+      OPERATION: ${{ github.event_name == 'workflow_run' && 'review' || inputs.operation }}
+      CONFIRM_FAILBACK: ${{ inputs.confirm_failback }}
+      RDS_DATA_REVIEWED: ${{ inputs.rds_data_reviewed || 'false' }}
+      APPROVED_RUN_ID: ${{ inputs.approved_run_id }}
+      AUTO_SOURCE_RUN_ID: ${{ github.event_name == 'workflow_run' && format('{0}-{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || '' }}
     steps:
-      - name: Confirm Failback Operation
-        env:
-          OPERATION: ${{ inputs.operation }}
-          CONFIRMATION: ${{ inputs.confirm_failback }}
-        run: |
-          case "$OPERATION" in
-            prepare)
-              test "$CONFIRMATION" = "PREPARE"
-              ;;
-            cutover)
-              test "$CONFIRMATION" = "FAILBACK"
-              ;;
-            resume-reverse)
-              [[ "$CONFIRMATION" =~ ^[0-9]+-[0-9]+$ ]]
-              ;;              
-            status)
-              ;;
-            *)
-              exit 1
-              ;;
-          esac
-
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify actual administrator approval before AWS access
+        if: contains(fromJSON('["prepare","cutover","resume-reverse"]'), env.OPERATION)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          reviewer=$(bash db/verify-failback-approval.sh approval)
+          printf 'APPROVED_REVIEWER=%s\n' "$reviewer" >> "$GITHUB_ENV"
+          printf '### Administrator approval\n- Reviewer: `%s`\n- Operation: `%s`\n' "$reviewer" "$OPERATION" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -82,6 +151,7 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-duration-seconds: ${{ vars.DB_FAILOVER_ROLE_DURATION_SECONDS || '3600' }}
 
       - name: Terraform Backend Init
         run: |
@@ -94,39 +164,28 @@ jobs:
         run: |
           for script in \
             db/run-failback.sh \
-            db/failback-mysql.sh
+            db/failback-mysql.sh \
+            db/verify-failback-approval.sh \
+            db/auto-failover-control.sh
           do
             echo "Validating: $script"
-
-            if [[ ! -s "$script" ]]; then
-              echo "ERROR: Script missing or empty: $script"
-              exit 1
-            fi
-
-            if ! bash -n "$script"; then
-              echo "ERROR: Invalid shell syntax: $script"
-              exit 1
-            fi
-
-            echo "SUCCESS: $script"
+            test -s "$script"
+            bash -n "$script"
           done
 
-      - name: Disarm automatic DB failover before failback changes
-        if: inputs.operation != 'status'
-        working-directory: ${{ github.workspace }}
-        run: bash db/auto-failover-control.sh disarm
+      - name: Verify automatic review belongs to the current failover
+        if: github.event_name == 'workflow_run'
+        run: |
+          set -euo pipefail
+          value=$(aws ssm get-parameter --region "$AWS_REGION" --name /soldesk/db/failover-state --query Parameter.Value --output text)
+          jq -e --arg run "$AUTO_SOURCE_RUN_ID" '.state == "EC2_PRIMARY" and .failover_run_id == $run' <<< "$value" >/dev/null
 
       - name: Execute Failback
         working-directory: ${{ github.workspace }}
-        env:
-          OPERATION: ${{ inputs.operation }}
-          CONFIRM_FAILBACK: ${{ inputs.confirm_failback }}
-          RDS_DATA_REVIEWED: ${{ inputs.rds_data_reviewed }}
-        run: |
-          bash db/run-failback.sh "$OPERATION"
+        run: bash db/run-failback.sh "$OPERATION"
 
       - name: Re-arm automatic DB failover after successful cutover
-        if: success() && inputs.operation == 'cutover'
+        if: success() && env.OPERATION == 'cutover'
         working-directory: ${{ github.workspace }}
         env:
           AUTO_FAILOVER_ENABLED: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}

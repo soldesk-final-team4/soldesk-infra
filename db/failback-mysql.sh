@@ -9,6 +9,8 @@ CA=/etc/sol-tls/rds-global-bundle.pem
 MARKER=$BASE/failback-prepare-started
 READY=$BASE/failback-reverse-ready
 FENCED=$BASE/failback-fenced
+REVIEW_MARKER=$BASE/failback-review-ready
+APPROVED_RUN_ID=${APPROVED_RUN_ID:-}
 fail() { echo "ERROR: $*" >&2; exit 1; }
 [[ "$RDS_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Invalid arguments.'
 python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$REPLICA_IP"
@@ -58,9 +60,14 @@ local_status() {
     echo '===== EC2 ====='
     local_mysql -e 'SELECT @@version,@@server_uuid,@@server_id,@@read_only,@@super_read_only,@@log_bin,@@binlog_expire_logs_seconds; SHOW BINARY LOG STATUS;'
     show_status "$(local_mysql -e 'SHOW REPLICA STATUS\G')"
-    for f in promotion-started primary-promoted replication-complete failback-prepare-started failback-reverse-ready failback-fenced; do
+    for f in promotion-started primary-promoted replication-complete failback-prepare-started failback-reverse-ready failback-fenced failback-review-ready; do
         if [[ -e "$BASE/$f" ]]; then echo "Marker: $f"; fi
     done
+    if [[ -s "$REVIEW_MARKER" ]]; then
+        read -r review_id _ < "$REVIEW_MARKER"
+        echo "Review ID: $review_id"
+    fi
+    if [[ -s "$MARKER" ]]; then echo "Seed run ID: $(cat "$MARKER")"; fi
 }
 primary_guard() {
     [[ -e "$BASE/promotion-started" && -e "$BASE/primary-promoted" ]] || fail 'No completed promotion marker.'
@@ -270,22 +277,53 @@ verify_rds_app() {
     docker exec "$CONTAINER" mysql --defaults-extra-file="$CTMP/app.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 --database=soldining -e 'SELECT COUNT(*) FROM restaurants; START TRANSACTION; UPDATE reservations SET status=status WHERE 1=0; ROLLBACK;' >/dev/null
     echo 'RDS application Secret, TLS and SQL authorization verified.'
 }
+# Bind approval to the reviewed old RDS identity and binary-log position.
+# Local variables prevent this verification from overwriting the EC2 seed coordinate.
+check_review_evidence() {
+    local review_id uuid file pos extra LOG_FILE LOG_POS
+    [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$REVIEW_MARKER" ]] || fail 'Missing approved review evidence.'
+    read -r review_id uuid file pos extra < "$REVIEW_MARKER"
+    [[ "$review_id" == "$APPROVED_RUN_ID" && "$uuid" == "$RDS_UUID" && -z "$extra" ]] || fail 'Review ID or old RDS identity changed.'
+    read_coord rds_val
+    [[ "$LOG_FILE" == "$file" && "$LOG_POS" == "$pos" ]] || fail 'Old RDS binlog advanced since review; review again.'
+}
+check_seed_approval() {
+    [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$MARKER" &&
+       "$(cat "$MARKER")" == "$APPROVED_RUN_ID" ]] || fail 'Approval is not for the current seed run.'
+}
 case "$MODE" in
 review)
     new_cycle_guard; wait_ro 1
+    # A failed or interrupted new review must not leave prior approval valid.
+    rm -f "$REVIEW_MARKER"
     no_channel rds_mysql
     check_schema local_val; check_schema rds_val
+    read_coord rds_val
+    REVIEW_START_FILE=$LOG_FILE REVIEW_START_POS=$LOG_POS
     echo 'Old RDS is isolated; review RDS-only transactions before replacing data.'
     for fn in local_mysql rds_mysql; do
         echo "===== $fn ====="
-        "$fn" -e 'SELECT COUNT(*) AS reservations FROM soldining.reservations; SHOW BINARY LOG STATUS;'
+        "$fn" -e "SELECT 'restaurants' AS business_table, COUNT(*) AS row_count FROM soldining.restaurants UNION ALL SELECT 'menus', COUNT(*) FROM soldining.menus UNION ALL SELECT 'restaurant_requests', COUNT(*) FROM soldining.restaurant_requests UNION ALL SELECT 'reservations', COUNT(*) FROM soldining.reservations; SHOW BINARY LOG STATUS;"
     done
     if [[ -s "$BASE/pre-promotion-status.txt" ]]; then
         grep -E '^[[:space:]]*(Relay_Source_Log_File|Exec_Source_Log_Pos):' "$BASE/pre-promotion-status.txt" || true
     fi
+    wait_ro 1
+    read_coord rds_val
+    [[ "$LOG_FILE" == "$REVIEW_START_FILE" && "$LOG_POS" == "$REVIEW_START_POS" ]] || fail 'Old RDS binlog changed during review.'
+    printf '%s %s %s %s\n' "$RUN_ID" "$RDS_UUID" "$LOG_FILE" "$LOG_POS" > "$REVIEW_MARKER.new"
+    mv "$REVIEW_MARKER.new" "$REVIEW_MARKER"
+    echo "Review ID: $RUN_ID (counts and coordinates are not reconciliation proof)"
+    ;;
+review-check)
+    new_cycle_guard; wait_ro 1
+    no_channel rds_mysql
+    check_review_evidence
+    echo 'Approved old RDS review evidence is current.'
     ;;
 seed)
     new_cycle_guard; wait_ro 0
+    check_review_evidence
     no_channel rds_mysql
     check_schema local_val; check_schema rds_val
     RUN_DIR="$BASE/failback-runs/$RUN_ID"
@@ -315,6 +353,7 @@ GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'soldining_reverse_repl'@'
 SQL
     then fail 'Reverse replication account setup failed (secret-bearing SQL output suppressed).'; fi
     # Only the isolated RDS business DB is replaced; EC2 and MySQL system schemas are untouched.
+    check_review_evidence
     rds_mysql -e 'DROP DATABASE soldining;'
     rds_mysql < "$RUN_DIR/ec2-baseline.sql"
     check_schema rds_val
@@ -364,6 +403,7 @@ reverse-start)
     ;;
 cutover-check)
     primary_guard; reverse_guard
+    check_seed_approval
     [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Reverse prepare incomplete or cutover already started.'
     wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
     # Validate the existing forward credential before beginning maintenance.
@@ -373,6 +413,7 @@ cutover-check)
     ;;
 fence-and-drain)
     primary_guard; reverse_guard
+    check_seed_approval
     [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Invalid cutover stage.'
     local_mysql -e 'SET PERSIST read_only=ON; SET PERSIST super_read_only=ON;'
     [[ "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' ]] || fail 'EC2 write fence not confirmed.'
@@ -438,7 +479,7 @@ finalize)
     mv "$BASE/replication-complete.new" "$BASE/replication-complete"
     ARCHIVE="$BASE/failback-runs/$(cat "$MARKER")/markers-$RUN_ID"
     install -d -m 700 "$ARCHIVE"
-    for f in promotion-started primary-promoted pre-promotion-status.txt promotion-binlog-position.txt failback-prepare-started failback-reverse-ready failback-fenced; do
+    for f in promotion-started primary-promoted pre-promotion-status.txt promotion-binlog-position.txt failback-prepare-started failback-reverse-ready failback-fenced failback-review-ready; do
         if [[ -e "$BASE/$f" ]]; then mv "$BASE/$f" "$ARCHIVE/"; fi
     done
     echo 'Forward CDC and data validated; promotion markers archived.'

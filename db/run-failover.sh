@@ -65,7 +65,8 @@ aws_region() { aws --region "$AWS_REGION" --no-cli-pager "$@"; }
 state() { aws_region ssm get-parameter --name "$PARAMETER" --query Parameter.Value --output text; }
 set_state() {
     local value
-    value=$(jq -cn --arg s "$1" --arg a "$2" '{state:$s,secret_arn:$a}')
+    value=$(jq -cn --arg s "$1" --arg a "$2" --arg run "${GITHUB_RUN_ID:-}-${GITHUB_RUN_ATTEMPT:-}" \
+        '{state:$s,secret_arn:$a} + (if $s == "EC2_PRIMARY" and ($run | test("^[0-9]+-[0-9]+$")) then {failover_run_id:$run} else {} end)')
     aws_region ssm put-parameter --name "$PARAMETER" --type String --overwrite --value "$value" >/dev/null
 }
 RDS_JSON() { aws_region rds describe-db-instances --db-instance-identifier "$RDS_ID" --query 'DBInstances[0]' --output json; }

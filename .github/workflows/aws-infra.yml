@@ -137,10 +137,13 @@ jobs:
           bash -n db/run-failover.sh
           bash -n db/run-failback.sh
           bash -n db/failback-mysql.sh
+          bash -n db/verify-failback-approval.sh
+          bash -n scripts/configure-failback-approval.sh
           bash -n db/install-db-monitoring.sh
           python3 -m py_compile db/collect-db-metrics.py functions/db_auto_failover/handler.py
           bash -n db/auto-failover-control.sh
           python3 -m unittest discover -s tests -p 'test_auto_failover.py'
+          python3 -m unittest discover -s tests -p 'test_failback_approval.py'
 
       - name: Validate EKS Bootstrap Scripts
         working-directory: ${{ github.workspace }}
