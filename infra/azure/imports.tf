@@ -65,5 +65,5 @@ import {
 
 import {
   to = azurerm_application_gateway.dr
-  id = "/subscriptions//subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/networkInterfaces/sol-dr-app-vm95/resourceGroups/soldesk-rg/providers/Microsoft.Network/applicationGateways/SOL-DR-app-gw"
+  id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/applicationGateways/SOL-DR-app-gw"
 }
