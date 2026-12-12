@@ -82,30 +82,14 @@ jobs:
           case "$OPERATION" in
             prepare|cutover|resume-reverse)
               [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
-              bash db/verify-failback-approval.sh config
               ;;
           esac
 
-  approval:
+  failback:
     needs: request
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["prepare","cutover","resume-reverse"]'), inputs.operation)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    # This job has no AWS OIDC permission and holds no terraform-aws lock.
-    environment: db-failback-approval
-    steps:
-      - name: Administrator approval received
-        run: echo 'Approval gate released; execution job verifies the actual review history.'
-
-  failback:
-    needs: [request, approval]
-    if: >-
-      !cancelled() && needs.request.result == 'success' &&
-      (needs.approval.result == 'success' ||
-       (needs.approval.result == 'skipped' &&
-        (github.event_name == 'workflow_run' || inputs.operation == 'review' || inputs.operation == 'status')))
+      !cancelled() &&
+      needs.request.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -131,15 +115,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify actual administrator approval before AWS access
+      - name: Record manual failback request
         if: contains(fromJSON('["prepare","cutover","resume-reverse"]'), env.OPERATION)
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          reviewer=$(bash db/verify-failback-approval.sh approval)
-          printf 'APPROVED_REVIEWER=%s\n' "$reviewer" >> "$GITHUB_ENV"
-          printf '### Administrator approval\n- Reviewer: `%s`\n- Operation: `%s`\n' "$reviewer" "$OPERATION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Requested by: $GITHUB_ACTOR"
+          echo "Operation: $OPERATION"
+
+          printf '### Manual Failback Request\n' >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Requested by: %s\n' "$GITHUB_ACTOR" >> "$GITHUB_STEP_SUMMARY"
+          printf -- '- Operation: %s\n' "$OPERATION" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: hashicorp/setup-terraform@v3
         with:

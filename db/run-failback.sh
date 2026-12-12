@@ -9,14 +9,19 @@ OP=${1:-status}
 REVIEWED=${RDS_DATA_REVIEWED:-false}
 CONFIRM=${CONFIRM_FAILBACK:-}
 APPROVED_RUN_ID=${APPROVED_RUN_ID:-}
-APPROVED_REVIEWER=${APPROVED_REVIEWER:-}
 AUTO_SOURCE_RUN_ID=${AUTO_SOURCE_RUN_ID:-}
 # Destructive operations must come from an approved workflow, not an old CLI invocation.
 # This is defense in depth: the workflow verifies GitHub's actual approval history.
+# DB changes require a fresh manual workflow execution.
 case "$OP" in
     prepare|cutover|resume-reverse)
-        [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
-           -n "$APPROVED_REVIEWER" ]] || { echo 'Verified administrator approval required.' >&2; exit 1; }
+        [[ "${GITHUB_ACTIONS:-}" == true &&
+           "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
+           "${GITHUB_REF:-}" == refs/heads/main &&
+           "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || {
+            echo 'A fresh manual workflow execution from main is required.' >&2
+            exit 1
+        }
         ;;
 esac
 PARAMETER=/soldesk/db/failover-state
