@@ -21,7 +21,7 @@
 # 역할        : APP Subnet과 VM 연결
 
 import {
-  to = azurerm_network_interface.dr_app
+  to = azurerm_network_interface.dr
   id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/networkInterfaces/sol-dr-app-vm95"
 }
 

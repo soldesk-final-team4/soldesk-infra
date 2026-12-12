@@ -83,6 +83,12 @@ resource "azurerm_linux_virtual_machine" "dr_app" {
     version   = "latest"
   }
 
+  # Marketplace 이미지 구매 플랜
+  plan {
+    name      = "10-base"
+    product   = "rockylinux-x86_64"
+    publisher = "resf"
+  }
   # VM 보안 설정
   secure_boot_enabled = true
   vtpm_enabled        = true
