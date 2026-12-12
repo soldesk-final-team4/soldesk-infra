@@ -399,7 +399,31 @@ def change_status(rid, target, owner=False):
         return fail('현재 상태에서는 변경할 수 없습니다.', 409)
     g.db.commit()
     g.db.refresh(r)
-    return jsonify(reservation_json(r))
+    reservation = reservation_json(r)
+
+    if owner and target == 'APPROVED' and not DEMO and os.getenv('RESERVATION_EVENT_BUS'):
+        event_id = str(uuid.uuid4())
+        try:
+            from notifications import publish_reservation_approved
+
+            detail = dict(reservation)
+            detail['reservation_id'] = detail.pop('id')
+            detail.update(
+                event_id=event_id,
+                member_sub=r.member_sub,
+                previous_status='PENDING',
+                status='APPROVED',
+                unit_price=str(r.unit_price),
+                total=str(r.guests * r.unit_price),
+            )
+            publish_reservation_approved(detail)
+        except Exception:
+            app.logger.exception(
+                'Reservation approval event failed: reservation_id=%s event_id=%s',
+                rid, event_id,
+            )
+
+    return jsonify(reservation)
 
 
 @app.post('/api/reservations/<int:rid>/cancel')
