@@ -16,8 +16,8 @@ resources:
 images:
   - name: sol-web
     newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/sol-web
-    newTag: c36991ca21bb3375cf1a68f2ed7477ec3016b423
+    newTag: 6413aba6d6dc077f42e896caa9636ba9bb4288ba
 
   - name: sol-was
     newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/sol-was
-    newTag: c36991ca21bb3375cf1a68f2ed7477ec3016b423
+    newTag: 6413aba6d6dc077f42e896caa9636ba9bb4288ba
