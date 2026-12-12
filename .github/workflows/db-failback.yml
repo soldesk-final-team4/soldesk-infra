@@ -9,12 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Review, approve seed, check status, resume reverse or approve cutover"
+        description: "Review, verify review (read-only), prepare, check status, resume reverse or cutover"
         required: true
         type: choice
         default: status
         options:
           - review
+          - verify-review
           - prepare
           - status
           - resume-reverse
@@ -24,7 +25,7 @@ on:
         required: false
         type: string
       approved_run_id:
-        description: "Review ID for prepare; seed run ID for cutover"
+        description: "Review ID for verify-review / prepare, seed run ID for cutover"
         required: false
         type: string
       rds_data_reviewed:
@@ -67,6 +68,9 @@ jobs:
             review|status)
               [[ "$RDS_DATA_REVIEWED" != true ]]
               ;;
+            verify-review)
+              [[ "$RDS_DATA_REVIEWED" != true && "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]]
+              ;;
             prepare)
               [[ "$CONFIRMATION" == PREPARE && "$RDS_DATA_REVIEWED" == true ]]
               [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]]
@@ -82,14 +86,29 @@ jobs:
           case "$OPERATION" in
             prepare|cutover|resume-reverse)
               [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+              bash db/verify-failback-approval.sh config
               ;;
           esac
 
-  failback:
+  # Keep approval outside the infrastructure lock and the AWS OIDC job.
+  approval:
     needs: request
+    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["prepare","cutover","resume-reverse"]'), inputs.operation)
+    runs-on: ubuntu-latest
+    environment: db-failback-approval
+    permissions: {}
+    steps:
+      - run: echo 'Checking independent reviewer and run history before AWS access.'
+
+  failback:
+    needs: [request, approval]
     if: >-
       !cancelled() &&
-      needs.request.result == 'success'
+      needs.request.result == 'success' &&
+      (needs.approval.result == 'success' ||
+       (needs.approval.result == 'skipped' &&
+        (github.event_name == 'workflow_run' ||
+         contains(fromJSON('["status","review","verify-review"]'), inputs.operation))))
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -115,22 +134,30 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Record manual failback request
+      - name: Verify and record manual failback approval
         if: contains(fromJSON('["prepare","cutover","resume-reverse"]'), env.OPERATION)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          approver=$(bash db/verify-failback-approval.sh approval)
+          echo "FAILBACK_APPROVER=$approver" >> "$GITHUB_ENV"
           echo "Requested by: $GITHUB_ACTOR"
           echo "Operation: $OPERATION"
 
-          printf '### Manual Failback Request\n' >> "$GITHUB_STEP_SUMMARY"
-          printf -- '- Requested by: %s\n' "$GITHUB_ACTOR" >> "$GITHUB_STEP_SUMMARY"
-          printf -- '- Operation: %s\n' "$OPERATION" >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '### Manual Failback Request\n'
+            printf -- '- Requested by: %s\n' "$GITHUB_ACTOR"
+            printf -- '- Approved by: %s\n' "$approver"
+            printf -- '- Operation: %s\n' "$OPERATION"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TF_VERSION }}
           terraform_wrapper: false
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}

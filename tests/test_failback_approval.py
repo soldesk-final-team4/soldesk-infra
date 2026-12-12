@@ -100,10 +100,19 @@ print(os.environ[key])
 
 
 class EvidenceTests(unittest.TestCase):
-    def run_evidence(self, marker='123-1 uuid mysql-bin.000003 50',
-                     approved='123-1', pos='50', seed='999-1', mode='review'):
+    digest = 'a' * 64
+    # The supplied error. These are synthetic event rows; no AWS data is read.
+    old = 'mysql-bin-changelog.000466'
+    new = 'mysql-bin-changelog.000467'
+    marker = f'48992816069-1 uuid {old} 545 {digest}'
+    rotate = f'{old}\t545\tRotate\t1\t602\t{new};pos=4'
+    header = f'{new}\t4\tFormat_desc\t1\t127\t8.4\n{new}\t127\tPrevious_gtids\t1\t158\t'
+
+    def run_evidence(self, marker=marker, approved='48992816069-1', file=old,
+                     pos='545', seed='999-1', mode='review', digest=digest,
+                     old_events=rotate, new_events=header, uuid='uuid'):
         source = (ROOT / 'db/failback-mysql.sh').read_text()
-        functions = source[source.index('check_review_evidence() {'):source.index('case "$MODE" in\nreview)')]
+        functions = source[source.index('verify_log_interval() {'):source.index('case "$MODE" in')]
         with tempfile.TemporaryDirectory() as tmp:
             review = Path(tmp) / 'review'
             review.write_text(marker + '\n')
@@ -111,24 +120,59 @@ class EvidenceTests(unittest.TestCase):
             seedfile.write_text(seed + '\n')
             code = '''set -euo pipefail
 fail() { echo "$*" >&2; exit 1; }
-read_coord() { LOG_FILE=mysql-bin.000003; LOG_POS=$MOCK_POS; }
+read_coord() { LOG_FILE=$MOCK_FILE; LOG_POS=$MOCK_POS; }
+rds_val() { echo "$RDS_UUID"; }
+check_schema() { :; }
+review_digest() { echo "$DIGEST"; }
+rds_mysql() {
+    case "$*" in
+        *"000466' FROM 545 LIMIT 4;"*) echo "$OLD_EVENTS" ;;
+        *"000467' FROM 4 LIMIT 4;"*) echo "$NEW_EVENTS" ;;
+        *) exit 1 ;;
+    esac
+}
 LOG_FILE=ec2-baseline; LOG_POS=1234
 ''' + functions + ('\ncheck_review_evidence\n[[ "$LOG_FILE" == ec2-baseline && "$LOG_POS" == 1234 ]]' if mode == 'review' else '\ncheck_seed_approval')
             return subprocess.run(['bash', '-c', code], env=dict(os.environ,
                 REVIEW_MARKER=str(review), MARKER=str(seedfile), APPROVED_RUN_ID=approved,
-                RDS_UUID='uuid', MOCK_POS=pos), capture_output=True, text=True)
+                RDS_UUID=uuid, MOCK_POS=pos, MOCK_FILE=file, DIGEST=digest,
+                OLD_EVENTS=old_events, NEW_EVENTS=new_events), capture_output=True, text=True)
 
     def test_review_matches_and_does_not_overwrite_seed_coord(self):
-        self.assertEqual(self.run_evidence().returncode, 0)
+        result = self.run_evidence()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_stale_review(self):
-        self.assertNotEqual(self.run_evidence(approved='124-1').returncode, 0)
+    def test_rotation_only_with_unchanged_digest(self):
+        result = self.run_evidence(file=self.new, pos='158')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('metadata-only', result.stdout)
 
-    def test_changed_binlog(self):
-        self.assertNotEqual(self.run_evidence(pos='51').returncode, 0)
+    def test_reject_stale_or_malformed_evidence(self):
+        for changes in (dict(approved='124-1'), dict(uuid='other'), dict(pos='546'),
+                        dict(pos='544'), dict(marker=self.marker.rsplit(' ', 1)[0]),
+                        dict(marker=self.marker + '\ncorrupt'), dict(digest='b' * 64),
+                        dict(marker=self.marker.replace('545', '0'))):
+            with self.subTest(changes=changes):
+                self.assertNotEqual(self.run_evidence(**changes).returncode, 0)
 
-    def test_changed_uuid(self):
-        self.assertNotEqual(self.run_evidence(marker='123-1 other mysql-bin.000003 50').returncode, 0)
+    def test_fail_closed_on_unverified_rotation(self):
+        for changes in (dict(old_events=''), dict(new_events=''), dict(pos='159'),
+                        dict(file='mysql-bin-changelog.000465'), dict(file='other.000467'),
+                        dict(file='mysql-bin-changelog.000468'), dict(digest='b' * 64),
+                        dict(old_events=self.rotate.replace('000467;', '000468;')),
+                        dict(new_events=self.header.replace('\t127\tPrevious', '\t128\tPrevious')),
+                        dict(new_events=self.header.replace('Previous_gtids', 'Unknown'))):
+            with self.subTest(changes=changes):
+                result = self.run_evidence(**dict(dict(file=self.new, pos='158'), **changes))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_data_events_block_even_when_final_digest_matches(self):
+        for kind in ('Write_rows', 'Update_rows', 'Delete_rows', 'Query', 'Table_map', 'Gtid', 'Xid'):
+            with self.subTest(kind=kind):
+                result = self.run_evidence(file=self.new, pos='158',
+                    old_events=f'{self.old}\t545\t{kind}\t1\t610\tPRIVATE_ROW')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('PRIVATE_ROW', result.stderr + result.stdout)
 
     def test_seed_matches(self):
         self.assertEqual(self.run_evidence(approved='999-1', mode='seed').returncode, 0)
