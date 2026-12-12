@@ -10,18 +10,14 @@ REVIEWED=${RDS_DATA_REVIEWED:-false}
 CONFIRM=${CONFIRM_FAILBACK:-}
 APPROVED_RUN_ID=${APPROVED_RUN_ID:-}
 AUTO_SOURCE_RUN_ID=${AUTO_SOURCE_RUN_ID:-}
-# Destructive operations must come from an approved workflow, not an old CLI invocation.
-# This is defense in depth: the workflow verifies GitHub's actual approval history.
-# DB changes require a fresh manual workflow execution.
+# Keep the manual main-branch and first-attempt guards for database changes.
 case "$OP" in
     prepare|cutover|resume-reverse)
         [[ "${GITHUB_ACTIONS:-}" == true &&
            "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
            "${GITHUB_REF:-}" == refs/heads/main &&
-           "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
-           "${FAILBACK_APPROVER:-}" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ &&
-           -n "${GITHUB_ACTOR:-}" && "${FAILBACK_APPROVER,,}" != "${GITHUB_ACTOR,,}" ]] || {
-            echo 'A fresh main workflow dispatch with independent admin approval is required.' >&2
+           "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || {
+            echo 'Use Run workflow on main for a new manual failback operation.' >&2
             exit 1
         }
         ;;
@@ -225,7 +221,7 @@ verify-review)
 review|prepare)
     if [[ "$OP" == prepare ]]; then
         [[ "$CONFIRM" == PREPARE && "$REVIEWED" == true &&
-           "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Approved review ID and data reconciliation required.'
+           "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Type PREPARE, provide the review ID and confirm RDS data reconciliation.'
     else
         [[ "$REVIEWED" != true ]] || fail 'Review must not authorize replacement.'
     fi
@@ -242,7 +238,7 @@ review|prepare)
     j=$(rds_json); check_rds "$j"
     if [[ "$REVIEWED" == true ]]; then
         sg_is "$RECOVERY" <<< "$j" || fail 'Run review first. RDS must have the recovery SG.'
-        jq -e --arg pg "$RECOVERY_PG" '.DBInstanceStatus=="available" and .DBParameterGroups[0].DBParameterGroupName==$pg and .DBParameterGroups[0].ParameterApplyStatus=="in-sync"' <<< "$j" >/dev/null || fail 'Run review first and reconcile old RDS before authorizing replacement.'
+        jq -e --arg pg "$RECOVERY_PG" '.DBInstanceStatus=="available" and .DBParameterGroups[0].DBParameterGroupName==$pg and .DBParameterGroups[0].ParameterApplyStatus=="in-sync"' <<< "$j" >/dev/null || fail 'Run review first and reconcile old RDS before running prepare.'
     fi
     if [[ $(jq -r .DBInstanceStatus <<< "$j") == stopped ]]; then
         sg_is "$QUARANTINE" <<< "$j" || fail 'Stopped RDS not quarantined.'
@@ -269,7 +265,7 @@ review|prepare)
         echo 'REVIEW REQUIRED: reconcile any old-RDS-only transactions before replacement.'
         echo 'EC2 remains primary. No data was replaced.'
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            printf '### RDS recovery review ready\n- Review ID: %s\n- Run verify-review with this ID. Reconcile old RDS data before approving prepare.\n' "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+            printf '### RDS recovery review ready\n- Review ID: %s\n- Run verify-review with this ID. Reconcile old RDS data before running prepare.\n' "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
         fi
         exit 0
     fi
@@ -304,11 +300,11 @@ review|prepare)
     echo 'Reverse CDC ready. EC2_PRIMARY remains active.'
     echo "Seed run ID: $RUN_ID"
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-        printf '### Reverse CDC ready\n- Seed run ID: %s\n- EC2 remains primary. Approve cutover separately.\n- Backup snapshot: %s\n' "$RUN_ID" "$SNAPSHOT" >> "$GITHUB_STEP_SUMMARY"
+        printf '### Reverse CDC ready\n- Seed run ID: %s\n- EC2 remains primary. Check status, then run cutover with this seed run ID.\n- Backup snapshot: %s\n' "$RUN_ID" "$SNAPSHOT" >> "$GITHUB_STEP_SUMMARY"
     fi
     ;;
 cutover)
-    [[ "$CONFIRM" == FAILBACK && "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Type FAILBACK and supply approved seed run ID.'
+    [[ "$CONFIRM" == FAILBACK && "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Type FAILBACK and supply the current seed run ID.'
     expect_state EC2_PRIMARY "$EC2_APP"
     [[ -n "$RECOVERY_PG" ]] || fail 'Missing recovery parameter group.'
     check_recovery_sg

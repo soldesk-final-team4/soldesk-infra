@@ -13,16 +13,29 @@ set -eu
 shift 3 # --region test --no-cli-pager
 case "$1:$2" in
     ssm:get-parameter)
-        echo '{"state":"EC2_PRIMARY","secret_arn":"ec2-app","failover_run_id":"10-1"}' ;;
+        if [[ -s "$TRACE.route" ]]; then
+            cat "$TRACE.route"
+        else
+            echo '{"state":"EC2_PRIMARY","secret_arn":"ec2-app","failover_run_id":"10-1"}'
+        fi ;;
+    ssm:put-parameter)
+        echo "${!#}" > "$TRACE.route"
+        jq -r '.state' "$TRACE.route" >> "$TRACE" ;;
     ec2:describe-security-groups)
         rule='[{"IpProtocol":"tcp","FromPort":3306,"ToPort":3306,"UserIdGroupPairs":[{"GroupId":"sg-ec2"}]}]'
         echo "{\"IpPermissions\":$rule,\"IpPermissionsEgress\":$rule}" ;;
+    rds:modify-db-instance)
+        [[ "$5" == --vpc-security-group-ids && "$7" == --db-parameter-group-name ]]
+        echo "$6 $8" > "$TRACE.db"
+        echo "$6" >> "$TRACE" ;;
     rds:describe-db-instances)
-        cat <<'JSON'
+        sg=sg-recovery pg=pg
+        if [[ -s "$TRACE.db" ]]; then read -r sg pg < "$TRACE.db"; fi
+        cat <<JSON
 {"Engine":"mysql","EngineVersion":"8.4.13","Endpoint":{"Address":"rds.test"},"MultiAZ":false,
  "DBInstanceStatus":"available","PendingModifiedValues":{},
- "VpcSecurityGroups":[{"VpcSecurityGroupId":"sg-recovery","Status":"active"}],
- "DBParameterGroups":[{"DBParameterGroupName":"pg","ParameterApplyStatus":"in-sync"}]}
+ "VpcSecurityGroups":[{"VpcSecurityGroupId":"$sg","Status":"active"}],
+ "DBParameterGroups":[{"DBParameterGroupName":"$pg","ParameterApplyStatus":"in-sync"}]}
 JSON
         ;;
     dynamodb:delete-item) echo disarm >> "$TRACE" ;;
@@ -53,7 +66,8 @@ class ControllerTests(unittest.TestCase):
         directory = Path(tmp.name)
         self.trace = directory / 'trace'
         self.trace.touch()
-        for name, content in [('aws', AWS), ('terraform', '#!/bin/bash\necho "$OUTPUTS"\n')]:
+        for name, content in [('aws', AWS), ('sleep', '#!/bin/bash\n[[ "$1" == 7 ]]\n'),
+                              ('terraform', '#!/bin/bash\necho "$OUTPUTS"\n')]:
             tool = directory / name
             tool.write_text(content)
             tool.chmod(0o700)
@@ -70,7 +84,7 @@ class ControllerTests(unittest.TestCase):
                         OUTPUTS=json.dumps({k: {'value': v} for k, v in outputs.items()}),
                         GITHUB_REF='refs/heads/main', GITHUB_RUN_ID='101', GITHUB_ACTIONS='true',
                         GITHUB_RUN_ATTEMPT='1', GITHUB_EVENT_NAME='workflow_dispatch',
-                        GITHUB_ACTOR='requester', FAILBACK_APPROVER='admin', AWS_REGION='test',
+                        GITHUB_ACTOR='requester', AWS_REGION='test',
                         APPROVED_RUN_ID='100-1', RDS_DATA_REVIEWED='true', CONFIRM_FAILBACK='PREPARE')
 
     def invoke(self, operation='prepare', **env):
@@ -88,13 +102,54 @@ class ControllerTests(unittest.TestCase):
                                          'backup', 'ro-0', 'seed', 'ro-1', 'confirm-ro', 'reverse-start'])
 
     def test_verify_review_is_read_only(self):
-        p = self.invoke('verify-review', FAILBACK_APPROVER='', RDS_DATA_REVIEWED='false', CONFIRM_FAILBACK='')
+        p = self.invoke('verify-review', RDS_DATA_REVIEWED='false', CONFIRM_FAILBACK='')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.events(), ['review-check'])
 
-    def test_wrong_approval_never_reaches_aws(self):
-        for actor in ('', 'Requester'):
-            self.assertNotEqual(self.invoke(FAILBACK_APPROVER=actor).returncode, 0)
+    def test_manual_prepare_with_existing_review(self):
+        result = self.invoke(APPROVED_RUN_ID='48999265002-1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Seed run ID: 101-1', result.stdout)
+        self.assertNotIn('FAILING_BACK', self.events())
+
+    def test_resume_without_reseeding(self):
+        result = self.invoke('resume-reverse', CONFIRM_FAILBACK='101-1',
+                             RDS_DATA_REVIEWED='false', APPROVED_RUN_ID='')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.events(), ['disarm', 'ro-1', 'reverse-start'])
+
+    def test_manual_cutover_publishes_normal_after_finalize(self):
+        result = self.invoke('cutover', CONFIRM_FAILBACK='FAILBACK',
+                             RDS_DATA_REVIEWED='false', APPROVED_RUN_ID='101-1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.events(), ['cutover-check', 'disarm', 'FAILING_BACK', 'fence-and-drain',
+                                         'sg-recovery', 'forward-start', 'sg-normal', 'finalize', 'NORMAL'])
+
+    def test_failed_cutover_check_preserves_route(self):
+        result = self.invoke('cutover', CONFIRM_FAILBACK='FAILBACK',
+                             RDS_DATA_REVIEWED='false', BREAK_AT='cutover-check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events(), ['cutover-check'])
+
+    def test_dispatch_guards(self):
+        for op, confirm in [('prepare', 'PREPARE'), ('cutover', 'FAILBACK'), ('resume-reverse', '101-1')]:
+            for change in [dict(GITHUB_RUN_ATTEMPT='2'), dict(GITHUB_REF='refs/heads/dev'),
+                           dict(GITHUB_ACTIONS='false'), dict(GITHUB_EVENT_NAME='workflow_run')]:
+                with self.subTest(operation=op, change=change):
+                    p = self.invoke(op, CONFIRM_FAILBACK=confirm, **change)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn('new manual failback operation', p.stderr)
+        self.assertEqual(self.events(), [])
+
+    def test_invalid_inputs_never_change_state(self):
+        for op, changes in [('prepare', dict(CONFIRM_FAILBACK='')),
+                            ('prepare', dict(APPROVED_RUN_ID='')),
+                            ('prepare', dict(RDS_DATA_REVIEWED='false')),
+                            ('cutover', dict(CONFIRM_FAILBACK='PREPARE')),
+                            ('cutover', dict(CONFIRM_FAILBACK='FAILBACK', APPROVED_RUN_ID='')),
+                            ('resume-reverse', dict(CONFIRM_FAILBACK='FAILBACK'))]:
+            with self.subTest(operation=op, changes=changes):
+                self.assertNotEqual(self.invoke(op, **changes).returncode, 0)
         self.assertEqual(self.events(), [])
 
     def test_stale_review_stops_before_snapshot(self):

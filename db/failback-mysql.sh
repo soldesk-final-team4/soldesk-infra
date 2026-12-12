@@ -336,7 +336,7 @@ print(digest.hexdigest())'
 # A change of file/offset alone is inconclusive. From the reviewed offset
 # through the *exact* new EOF, accept only a contiguous chain of MySQL rotations.
 # Each closed file must name its immediate successor. A query, row, GTID, gap,
-# missing file, server error or unknown event makes the approval unusable.
+# missing file, server error or unknown event invalidates the review.
 verify_log_interval() {
     local src=$1 start=$2 dst=$3 end=$4 prefix suffix number last next_file next_num from
     [[ "$src" =~ ^([a-zA-Z0-9._-]+)[.]([0-9]{6,10})$ ]] || fail 'Invalid reviewed binlog file.'
@@ -388,7 +388,7 @@ verify_log_interval() {
 check_review_evidence() {
     local review_id uuid file pos digest extra LOG_FILE LOG_POS current
     [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$REVIEW_MARKER" ]] ||
-        fail 'Missing approved review evidence.'
+        fail 'Missing review ID or evidence.'
     read -r review_id uuid file pos digest extra < "$REVIEW_MARKER"
     [[ "$review_id" == "$APPROVED_RUN_ID" && "$uuid" == "$RDS_UUID" && -z "$extra" ]] ||
         fail 'Review ID or old RDS identity changed.'
@@ -406,9 +406,9 @@ check_review_evidence() {
         fail 'RDS changed while checking review evidence. Inspect and review again.'
     echo 'RDS review evidence verified.'
 }
-check_seed_approval() {
+check_seed_run_id() {
     [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$MARKER" &&
-       "$(cat "$MARKER")" == "$APPROVED_RUN_ID" ]] || fail 'Approval is not for the current seed run.'
+       "$(cat "$MARKER")" == "$APPROVED_RUN_ID" ]] || fail 'Seed run ID does not match the current seed.'
 }
 case "$MODE" in
 confirm-ro)
@@ -417,7 +417,7 @@ confirm-ro)
     ;;
 review)
     new_cycle_guard
-    # A failed or interrupted new review must not leave prior approval valid.
+    # A failed or interrupted new review must not leave prior evidence valid.
     rm -f "$REVIEW_MARKER"
     wait_ro 1
     no_channel rds_mysql
@@ -444,7 +444,7 @@ review-check)
     new_cycle_guard; wait_ro 1
     no_channel rds_mysql
     check_review_evidence
-    echo 'Approved old RDS review evidence is current.'
+    echo 'Old RDS review evidence is current.'
     ;;
 backup)
     new_cycle_guard; wait_ro 1; no_channel rds_mysql
@@ -471,7 +471,7 @@ print(*(s.decode("ascii") for s in hits[0]))' "$RUN_DIR/ec2-baseline.sql")
     echo "Baseline position: $coord"
     review_dump > "$RUN_DIR/rds-before-restore.sql"
     [[ "$(sha256sum "$RUN_DIR/rds-before-restore.sql" | cut -d' ' -f1)" == "$(awk '{print $5}' "$REVIEW_MARKER")" ]] ||
-        fail 'Backup no longer matches approved RDS. Reconcile and review again.'
+        fail 'Backup no longer matches the reviewed RDS. Reconcile and review again.'
     (cd "$RUN_DIR" && sha256sum ec2-baseline.sql baseline-position.txt rds-before-restore.sql review.txt ec2-uuid.txt > SHA256SUMS)
     wait_ro 1
     echo 'Backups staged. Old RDS remains read-only.'
@@ -558,7 +558,7 @@ reverse-start)
     ;;
 cutover-check)
     primary_guard; reverse_guard
-    check_seed_approval
+    check_seed_run_id
     [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Reverse prepare incomplete or cutover already started.'
     wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
     # Test both credentials and the server-side CA file before fencing the writer.
@@ -570,7 +570,7 @@ cutover-check)
     ;;
 fence-and-drain)
     primary_guard; reverse_guard
-    check_seed_approval
+    check_seed_run_id
     [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Invalid cutover stage.'
     local_mysql -e 'SET PERSIST read_only=ON; SET PERSIST super_read_only=ON;'
     [[ "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' ]] || fail 'EC2 write fence not confirmed.'
@@ -599,7 +599,7 @@ fence-and-drain)
     echo 'EC2 fenced; reverse CDC drained, compared and removed.'
     ;;
 forward-start)
-    check_seed_approval
+    check_seed_run_id
     [[ -s "$FENCED" && "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' ]] || fail 'EC2 is not fenced.'
     no_channel local_mysql; no_channel rds_mysql
     wait_ro 0
@@ -624,7 +624,7 @@ SQL
     echo 'Forward CDC established while application remains fenced.'
     ;;
 finalize)
-    check_seed_approval
+    check_seed_run_id
     [[ -s "$FENCED" && -s "$MARKER" && -e "$READY" ]] || fail 'Missing cutover evidence.'
     [[ "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' && "$(rds_val 'SELECT @@read_only,@@super_read_only;')" == $'0\t0' ]] || fail 'Unexpected database roles.'
     no_channel rds_mysql

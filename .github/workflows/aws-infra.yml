@@ -137,8 +137,6 @@ jobs:
           bash -n db/run-failover.sh
           bash -n db/run-failback.sh
           bash -n db/failback-mysql.sh
-          bash -n db/verify-failback-approval.sh
-          bash -n scripts/configure-failback-approval.sh
           bash -n db/install-db-monitoring.sh
           python3 -m py_compile db/collect-db-metrics.py functions/db_auto_failover/handler.py
           bash -n db/auto-failover-control.sh
