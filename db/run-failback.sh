@@ -185,9 +185,25 @@ run_remote() {
                 Success)
                     jq -r .StandardOutputContent <<< "$result"
                     jq -e '.ResponseCode==0' <<< "$result" >/dev/null || fail 'Remote command returned error.'
+                    if [[ "$mode" == status && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+                        jq -r '.StandardOutputContent | split("\n")[] |
+                          select(test("^MySQL patches: EC2=(8[.]4[.][0-9]+|unknown) RDS=(8[.]4[.][0-9]+|unknown)$")
+                            or .=="Failback blocked: verify MySQL patches before review."
+                            or test("^(Review ID|Seed run ID): [0-9]+-[0-9]+$")) | "- " + .' \
+                            <<< "$result" >> "$GITHUB_STEP_SUMMARY"
+                    fi
                     return ;;
                 Pending|InProgress|Delayed|Cancelling) ;;
-                *) jq -r '.StandardOutputContent,.StandardErrorContent' <<< "$result" >&2; fail "Remote $mode failed ($status)." ;;
+                *)
+                    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+                        printf '### Failed SSM stage — %s\n' "$mode" >> "$GITHUB_STEP_SUMMARY"
+                        if [[ "$result" =~ Patch\ version\ mismatch:\ EC2=(8\.4\.[0-9]+)\ RDS=(8\.4\.[0-9]+) ]]; then
+                            printf 'MySQL patch mismatch. EC2 %s, RDS %s. Keep EC2 primary and align versions before a new review.\n' \
+                                "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >> "$GITHUB_STEP_SUMMARY"
+                        fi
+                    fi
+                    jq -r '.StandardOutputContent,.StandardErrorContent' <<< "$result" >&2
+                    fail "Remote $mode failed ($status)." ;;
             esac
         elif [[ "$result" != *InvocationDoesNotExist* ]]; then
             fail 'Cannot retrieve SSM result; inspect command before retry.'
@@ -226,7 +242,13 @@ trap 'echo "Failback interrupted. Do not rerun blindly; inspect state, RDS, EC2 
 
 case "$OP" in
 status)
-    state | jq '{state,secret_arn,failover_run_id}'
+    route=$(state | jq -ce --arg rds "$RDS_APP" --arg ec2 "$EC2_APP" '
+      {state,failover_run_id,route:(if .secret_arn==$rds then "RDS" elif .secret_arn==$ec2 then "EC2" else "UNKNOWN" end)}')
+    echo "$route"
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+        jq -r 'select(.state | test("^[A-Z0-9_]+$")) | "### DB status\n- State: \(.state)\n- Route: \(.route)"' \
+            <<< "$route" >> "$GITHUB_STEP_SUMMARY"
+    fi
     j=$(rds_json)
     jq '{DBInstanceStatus,EngineVersion,MultiAZ,PendingModifiedValues,VpcSecurityGroups,DBParameterGroups}' <<< "$j"
     if [[ $(jq -r .DBInstanceStatus <<< "$j") == available ]] && { sg_is "$RECOVERY" <<< "$j" || sg_is "$NORMAL_SG" <<< "$j"; }; then

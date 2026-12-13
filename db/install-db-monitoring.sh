@@ -9,28 +9,44 @@ if [[ -z "$ID" ]]; then echo 'Replica disabled; skip DB monitoring.'; exit 0; fi
 RDS_ID=$(out rds_instance_id)
 RDS_HOST=$(out rds_address)
 RDS_SECRET_ARN=$(out rds_secret_arn)
+TABLE=$(jq -r '.db_auto_failover_table.value // empty' <<< "$TF_OUTPUT")
+if [[ -n "$TABLE" ]]; then
+    NORMAL_SG=$(jq -er '.security_group_ids.value.rds' <<< "$TF_OUTPUT")
+    QUARANTINE_SG=$(out rds_quarantine_security_group_id)
+    [[ "$NORMAL_SG" =~ ^sg-[0-9a-f]+$ && "$QUARANTINE_SG" =~ ^sg-[0-9a-f]+$ &&
+       "$NORMAL_SG" != "$QUARANTINE_SG" ]] || {
+        echo 'Expected distinct RDS normal and quarantine security groups.' >&2
+        exit 1
+    }
+fi
 # Values are identifiers/ARNs only. No secret values are transmitted to SSM.
 REMOTE=$(cat <<'REMOTE_HEADER'
+#!/bin/bash
 set -euo pipefail
 umask 077
 install -d -m 0700 /opt/sol-mysql/monitoring
-cat > /opt/sol-mysql/monitoring/collect-db-metrics.py <<'COLLECTOR_PY'
+cd /opt/sol-mysql/monitoring
+stage=$(mktemp -d .install.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+cat > "$stage/collect-db-metrics.py" <<'COLLECTOR_PY'
 REMOTE_HEADER
-cat db/collect-db-metrics.py
-printf '\nCOLLECTOR_PY\n'
+collector=$(cat db/collect-db-metrics.py)
+printf '%s\nCOLLECTOR_PY\n' "$collector"
 cat <<'REMOTE_ENV'
-cat > /opt/sol-mysql/monitoring/collector.env <<'COLLECTOR_ENV'
+cat > "$stage/collector.env" <<'COLLECTOR_ENV'
 REMOTE_ENV
 printf 'AWS_REGION=%s\nRDS_ID=%s\nRDS_HOST=%s\nRDS_SECRET_ARN=%s\n' "$AWS_REGION" "$RDS_ID" "$RDS_HOST" "$RDS_SECRET_ARN"
 # Avoid a new per-instance metric series when the optional stack is disabled.
-if [[ -n "$(jq -r '.db_auto_failover_table.value // empty' <<< "$TF_OUTPUT")" ]]; then
-    printf 'REPLICA_ID=%s\n' "$ID"
+if [[ -n "$TABLE" ]]; then
+    printf 'REPLICA_ID=%s\nRDS_NORMAL_SG=%s\nRDS_QUARANTINE_SG=%s\n' "$ID" "$NORMAL_SG" "$QUARANTINE_SG"
 fi
 cat <<'REMOTE_FOOTER'
 COLLECTOR_ENV
-chmod 600 /opt/sol-mysql/monitoring/collector.env
-chmod 700 /opt/sol-mysql/monitoring/collect-db-metrics.py
-python3 -m py_compile /opt/sol-mysql/monitoring/collect-db-metrics.py
+chmod 600 "$stage/collector.env"
+chmod 700 "$stage/collect-db-metrics.py"
+python3 -m py_compile "$stage/collect-db-metrics.py"
+mv "$stage/collector.env" collector.env
+mv "$stage/collect-db-metrics.py" collect-db-metrics.py
 cat > /etc/systemd/system/sol-db-monitor.service <<'UNIT'
 [Unit]
 Description=SOL-Dining DB Metrics Collector
@@ -46,18 +62,19 @@ TimeoutStartSec=150
 UNIT
 cat > /etc/systemd/system/sol-db-monitor.timer <<'UNIT'
 [Unit]
-Description=Collect DB metrics every 60 seconds after each run
+Description=Collect DB metrics once per minute
 [Timer]
-OnBootSec=60s
-OnUnitInactiveSec=60s
-AccuracySec=5s
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
 Unit=sol-db-monitor.service
 [Install]
 WantedBy=timers.target
 UNIT
 systemctl daemon-reload
+systemctl enable sol-db-monitor.timer
+systemctl restart sol-db-monitor.timer
 systemctl start sol-db-monitor.service
-systemctl enable --now sol-db-monitor.timer
+sha256sum collect-db-metrics.py
 systemctl list-timers sol-db-monitor.timer --no-pager
 REMOTE_FOOTER
 )
