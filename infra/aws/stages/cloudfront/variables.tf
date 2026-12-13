@@ -52,3 +52,16 @@ variable "destroy_mode" {
   type        = bool
   default     = false
 }
+
+#------------------------------------------------------------------------------
+# 4. CloudFront 추가 Alias 설정
+#------------------------------------------------------------------------------
+
+variable "additional_aliases" {
+  description = "Additional CloudFront aliases"
+  type        = list(string)
+
+  default = [
+    "aws-health.soldeskdj.store"
+  ]
+}

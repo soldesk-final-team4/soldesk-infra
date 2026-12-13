@@ -1,0 +1,228 @@
+name: DNS Failover Terraform Import
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Select Terraform operation"
+        required: true
+        default: "check"
+        type: choice
+        options:
+          - check
+          - import-iam
+          - import-dns
+          - plan
+
+      confirm_import:
+        description: "Confirm existing resource import"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+  TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+  TF_VAR_cloudfront_domain_name: "d3uzg8zi6qfz4p.cloudfront.net"
+  TF_VAR_cloudfront_hosted_zone_id: "Z2FDTNDATAQYW2"
+  TF_VAR_azure_gateway_public_ip: "20.200.230.113"
+
+  IAM_DIR: infra/aws/stages/ci-access
+  DNS_DIR: infra/aws/stages/service-dns
+
+jobs:
+  dns-failover:
+    name: DNS Failover Import and Plan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    concurrency:
+      group: terraform-aws
+      cancel-in-progress: false
+
+    steps:
+      # ======================================
+      # 01. Repository Checkout
+      # ======================================
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ======================================
+      # 02. Terraform Setup
+      # ======================================
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
+
+      # ======================================
+      # 03. AWS OIDC Authentication
+      # ======================================
+
+      - name: AWS OIDC Authentication
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: SOL-DNS-${{ github.run_id }}
+
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity
+
+      # ======================================
+      # 04. Terraform Backend Init
+      # ======================================
+
+      - name: IAM Backend Init
+        run: |
+          terraform -chdir="$IAM_DIR" init \
+            -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      - name: DNS Backend Init
+        run: |
+          terraform -chdir="$DNS_DIR" init \
+            -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      # ======================================
+      # 05. Terraform Validate
+      # ======================================
+
+      - name: Terraform Validate
+        run: |
+          terraform -chdir="$IAM_DIR" validate
+          terraform -chdir="$DNS_DIR" validate
+
+      # ======================================
+      # 06. Terraform State Check
+      # ======================================
+
+      - name: Check Terraform State
+        run: |
+          terraform -chdir="$IAM_DIR" workspace show
+          terraform -chdir="$IAM_DIR" state list
+
+          terraform -chdir="$DNS_DIR" workspace show
+          terraform -chdir="$DNS_DIR" state list
+
+      # ======================================
+      # 07. Import Confirmation
+      # ======================================
+
+      - name: Confirm Import
+        if: >
+          (inputs.operation == 'import-iam' ||
+          inputs.operation == 'import-dns') &&
+          !inputs.confirm_import
+        run: |
+          echo "ERROR: Import confirmation is required."
+          exit 1
+
+      # ======================================
+      # 08. IAM Policy Import
+      # ======================================
+
+      - name: Import IAM Managed Policy
+        if: inputs.operation == 'import-iam' && inputs.confirm_import
+        run: |
+          terraform -chdir="$IAM_DIR" import \
+            -input=false \
+            -lock-timeout=5m \
+            aws_iam_policy.service_dns_dr \
+            arn:aws:iam::350353785437:policy/GitHubActions-ServiceDNS-Policy-DR
+
+      - name: Import IAM Policy Attachment
+        if: inputs.operation == 'import-iam' && inputs.confirm_import
+        run: |
+          terraform -chdir="$IAM_DIR" import \
+            -input=false \
+            -lock-timeout=5m \
+            aws_iam_role_policy_attachment.service_dns_dr \
+            'GitHubActions-Terraform-Role/arn:aws:iam::350353785437:policy/GitHubActions-ServiceDNS-Policy-DR'
+
+      # ======================================
+      # 09. Route 53 Import
+      # ======================================
+
+      - name: Import Route 53 Resources
+        if: inputs.operation == 'import-dns' && inputs.confirm_import
+        run: |
+          terraform -chdir="$DNS_DIR" import \
+            -input=false -lock-timeout=5m \
+            -var-file=live-settings.json \
+            aws_route53_record.aws_health \
+            Z021108911LKYR6GOH71L_aws-health.soldeskdj.store_A
+
+          terraform -chdir="$DNS_DIR" import \
+            -input=false -lock-timeout=5m \
+            -var-file=live-settings.json \
+            aws_route53_record.azure_health \
+            Z021108911LKYR6GOH71L_azure-health.soldeskdj.store_A
+
+          terraform -chdir="$DNS_DIR" import \
+            -input=false -lock-timeout=5m \
+            -var-file=live-settings.json \
+            aws_route53_health_check.primary \
+            b5a26f0d-10c0-5102-09e6-68ea66135e02
+
+          terraform -chdir="$DNS_DIR" import \
+            -input=false -lock-timeout=5m \
+            -var-file=live-settings.json \
+            aws_route53_health_check.secondary \
+            0da26f59-0f68-5102-085c-084b5ba3483c
+
+          terraform -chdir="$DNS_DIR" import \
+            -input=false -lock-timeout=5m \
+            -var-file=live-settings.json \
+            aws_route53_record.test_primary \
+            Z021108911LKYR6GOH71L_failover-test.soldeskdj.store_A_AWS-PRIMARY
+
+          terraform -chdir="$DNS_DIR" import \
+            -input=false -lock-timeout=5m \
+            -var-file=live-settings.json \
+            aws_route53_record.test_secondary \
+            Z021108911LKYR6GOH71L_failover-test.soldeskdj.store_A_AZURE-SECONDARY
+
+      # ======================================
+      # 10. Terraform Plan
+      # ======================================
+
+      - name: IAM Terraform Plan
+        if: inputs.operation == 'plan'
+        run: |
+          terraform -chdir="$IAM_DIR" plan \
+            -input=false \
+            -lock-timeout=5m
+
+      - name: DNS Terraform Plan
+        if: inputs.operation == 'plan'
+        run: |
+          terraform -chdir="$DNS_DIR" plan \
+            -input=false \
+            -lock-timeout=5m \
+            -var-file=live-settings.json
+
+      # ======================================
+      # 11. Final State Check
+      # ======================================
+
+      - name: Final State Check
+        run: |
+          echo "===== IAM STATE ====="
+          terraform -chdir="$IAM_DIR" state list
+
+          echo "===== DNS STATE ====="
+          terraform -chdir="$DNS_DIR" state list

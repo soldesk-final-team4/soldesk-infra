@@ -47,6 +47,9 @@ module "cloudfront" {
   count  = var.destroy_mode ? 0 : 1
   source = "../../modules/cloudfront"
 
+  #Clountfront 추가 alias 설정
+  additional_aliases = var.additional_aliases
+
   # 리전별 Provider 전달
   providers = {
     aws          = aws
