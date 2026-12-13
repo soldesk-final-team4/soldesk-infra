@@ -286,7 +286,10 @@ resource "aws_cloudfront_distribution" "web" {
   enabled         = true
   is_ipv6_enabled = true
   comment         = "${var.name_prefix}-cloudfront"
-  aliases         = [var.domain_name]
+  aliases = distinct(concat(
+    [var.domain_name],
+    var.additional_aliases
+  ))
 
   # 모든 CloudFront Edge Location 사용
   price_class = "PriceClass_All"
