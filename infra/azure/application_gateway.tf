@@ -8,7 +8,7 @@ locals {
   # Gateway 내부 구성 요소 이름
   # TODO: Azure Portal의 실제 이름과 비교
   dr_gateway_ip_config = "appGatewayIpConfig"
-  dr_frontend_ip       = "appGwPublicFrontendIp"
+  dr_frontend_ip       = "appGwPublicFrontendIpIPv4"
   dr_frontend_port     = "port_80"
   dr_listener          = "dr-http-listener"
   dr_backend_pool      = "dr-web-pool"
@@ -35,10 +35,7 @@ resource "azurerm_public_ip" "dr_gateway" {
   # TODO: Public IP의 실제 가용성 영역 확인
   zones = ["1", "2", "3"]
 
-  # 기존 공인 IP 삭제 및 교체 방지
-  lifecycle {
-    prevent_destroy = true
-  }
+  # 일일 Apply / Destroy 대상: 삭제 승인은 Azure Infrastructure CI/CD에서 확인
 
   tags = local.tags
 }
@@ -181,10 +178,7 @@ resource "azurerm_application_gateway" "dr" {
   # ----------------------------------------
   # 03-10. 기존 리소스 보호
   # ----------------------------------------
-  # 기존 Gateway의 삭제 및 교체 방지
-  lifecycle {
-    prevent_destroy = true
-  }
+  # 일일 Apply / Destroy 대상: 삭제 승인은 Azure Infrastructure CI/CD에서 확인
 
   # 프로젝트 공통 태그 적용
   tags = local.tags

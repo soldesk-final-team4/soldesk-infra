@@ -83,6 +83,12 @@ resource "azurerm_linux_virtual_machine" "dr_app" {
     version   = "latest"
   }
 
+  # Marketplace 이미지 구매 플랜
+  plan {
+    name      = "10-base"
+    product   = "rockylinux-x86_64"
+    publisher = "resf"
+  }
   # VM 보안 설정
   secure_boot_enabled = true
   vtpm_enabled        = true
@@ -90,10 +96,7 @@ resource "azurerm_linux_virtual_machine" "dr_app" {
   # Azure 관리형 부팅 진단 설정
   boot_diagnostics {}
 
-  # 기존 VM의 실수에 의한 삭제 및 교체 방지
-  lifecycle {
-    prevent_destroy = true
-  }
+  # 일일 Apply / Destroy 대상: 삭제 승인은 Azure Infrastructure CI/CD에서 확인
 
   tags = local.tags
 }

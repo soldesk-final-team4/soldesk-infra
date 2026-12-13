@@ -1,3 +1,5 @@
+> 현재 EC2_PRIMARY라면 [Failback 테스트 절차](DB_FAILBACK_KO.md)에서 `status`부터 확인하세요. 아래는 AWS CLI 환경 설정 참고 자료입니다.
+
 # AWS 인증이 만료됐다면 다음 명령어로 갱신
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 unset AWS_PROFILE AWS_DEFAULT_PROFILE

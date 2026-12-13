@@ -1,3 +1,6 @@
+# 기존 4개 리소스의 최초 Import가 State에 완료된 후에만 이 변경을 적용한다.
+# 반복 Apply / Destroy에서는 과거 Resource ID로 다시 Import하지 않는다.
+# 아래 내용은 최초 등록 이력으로 보존한다.
 
 # ==========================================
 # 01. 기존 Azure 리소스 Import
@@ -20,10 +23,10 @@
 # 연결 파일   : vm.tf
 # 역할        : APP Subnet과 VM 연결
 
-import {
-  to = azurerm_network_interface.dr_app
-  id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/networkInterfaces/sol-dr-app-vm95"
-}
+# import {
+#   to = azurerm_network_interface.dr_app
+#   id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/networkInterfaces/sol-dr-app-vm95"
+# }
 
 # ==========================================
 # 03. DR APP 가상머신 등록
@@ -32,10 +35,10 @@ import {
 # 연결 파일   : vm.tf
 # 역할        : WEB/WAS Docker Container 운영
 
-import {
-  to = azurerm_linux_virtual_machine.dr_app
-  id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Compute/virtualMachines/SOL-DR-app-vm"
-}
+# import {
+#   to = azurerm_linux_virtual_machine.dr_app
+#   id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Compute/virtualMachines/SOL-DR-app-vm"
+# }
 
 
 # ==========================================
@@ -45,10 +48,10 @@ import {
 # 연결 파일   : application_gateway.tf
 # 역할        : 외부 사용자 접속용 고정 공인 IP
 
-import {
-  to = azurerm_public_ip.dr_gateway
-  id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/publicIPAddresses/SOL-DR-gw-pip"
-}
+# import {
+#   to = azurerm_public_ip.dr_gateway
+#   id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/publicIPAddresses/SOL-DR-gw-pip"
+# }
 
 
 # ==========================================
@@ -63,7 +66,7 @@ import {
 # Application Gateway의 내부 설정에 포함되므로
 # 별도로 Import하지 않는다.
 
-import {
-  to = azurerm_application_gateway.dr_app
-  id = "/subscriptions//subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/networkInterfaces/sol-dr-app-vm95/resourceGroups/soldesk-rg/providers/Microsoft.Network/applicationGateways/SOL-DR-app-gw"
-}
+# import {
+#   to = azurerm_application_gateway.dr
+#   id = "/subscriptions/06163644-fc25-4087-9e04-29dcb55e1d92/resourceGroups/soldesk-rg/providers/Microsoft.Network/applicationGateways/SOL-DR-app-gw"
+# }

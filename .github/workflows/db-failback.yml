@@ -9,12 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Review, approve seed, check status, resume reverse or approve cutover"
+        description: "Review creates a manual RDS snapshot. Verify-review checks it. Prepare restores soldining."
         required: true
         type: choice
         default: status
         options:
           - review
+          - verify-review
           - prepare
           - status
           - resume-reverse
@@ -24,7 +25,7 @@ on:
         required: false
         type: string
       approved_run_id:
-        description: "Review ID for prepare; seed run ID for cutover"
+        description: "Review ID for verify-review / prepare, seed run ID for cutover"
         required: false
         type: string
       rds_data_reviewed:
@@ -33,9 +34,7 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 
 jobs:
   request:
@@ -51,21 +50,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate request and approval configuration
+      - name: Validate failback inputs
         env:
           OPERATION: ${{ github.event_name == 'workflow_run' && 'review' || inputs.operation }}
           CONFIRMATION: ${{ inputs.confirm_failback }}
           APPROVED_RUN_ID: ${{ inputs.approved_run_id }}
           RDS_DATA_REVIEWED: ${{ inputs.rds_data_reviewed || 'false' }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           case "$OPERATION" in
             review|status)
               [[ "$RDS_DATA_REVIEWED" != true ]]
+              ;;
+            verify-review)
+              [[ "$RDS_DATA_REVIEWED" != true && "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ ]]
               ;;
             prepare)
               [[ "$CONFIRMATION" == PREPARE && "$RDS_DATA_REVIEWED" == true ]]
@@ -81,20 +79,19 @@ jobs:
           esac
           case "$OPERATION" in
             prepare|cutover|resume-reverse)
-              [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+              [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || {
+                echo "Use Run workflow on main for a new failback operation." >&2
+                exit 1
+              }
               ;;
           esac
 
   failback:
     needs: request
-    if: >-
-      !cancelled() &&
-      needs.request.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
       contents: read
-      actions: read
       id-token: write
     concurrency:
       group: terraform-aws
@@ -118,19 +115,22 @@ jobs:
       - name: Record manual failback request
         if: contains(fromJSON('["prepare","cutover","resume-reverse"]'), env.OPERATION)
         run: |
+          set -euo pipefail
           echo "Requested by: $GITHUB_ACTOR"
           echo "Operation: $OPERATION"
 
-          printf '### Manual Failback Request\n' >> "$GITHUB_STEP_SUMMARY"
-          printf -- '- Requested by: %s\n' "$GITHUB_ACTOR" >> "$GITHUB_STEP_SUMMARY"
-          printf -- '- Operation: %s\n' "$OPERATION" >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '### Manual Failback Request\n'
+            printf -- '- Requested by: %s\n' "$GITHUB_ACTOR"
+            printf -- '- Operation: %s\n' "$OPERATION"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TF_VERSION }}
           terraform_wrapper: false
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
@@ -149,7 +149,6 @@ jobs:
           for script in \
             db/run-failback.sh \
             db/failback-mysql.sh \
-            db/verify-failback-approval.sh \
             db/auto-failover-control.sh
           do
             echo "Validating: $script"

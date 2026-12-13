@@ -10,6 +10,8 @@ MARKER=$BASE/failback-prepare-started
 READY=$BASE/failback-reverse-ready
 FENCED=$BASE/failback-fenced
 REVIEW_MARKER=$BASE/failback-review-ready
+PENDING_REVIEW=$BASE/failback-snapshot-pending
+SNAPSHOT_PROOF=${SNAPSHOT_PROOF:-}
 APPROVED_RUN_ID=${APPROVED_RUN_ID:-}
 fail() { echo "ERROR: $*" >&2; exit 1; }
 [[ "$RDS_HOST" =~ ^[a-zA-Z0-9.-]+$ && "$RUN_ID" =~ ^[0-9]+-[0-9]+$ ]] || fail 'Invalid arguments.'
@@ -64,8 +66,16 @@ local_status() {
         if [[ -e "$BASE/$f" ]]; then echo "Marker: $f"; fi
     done
     if [[ -s "$REVIEW_MARKER" ]]; then
-        read -r review_id _ < "$REVIEW_MARKER"
+        read -r review_id _ _ _ _ proof < "$REVIEW_MARKER"
+        if [[ "$proof" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Review snapshot: sol-failback-review-$review_id"
+        elif [[ ! -e "$MARKER" ]]; then
+            echo 'Legacy review. Run a new review with a snapshot before prepare.'
+        fi
         echo "Review ID: $review_id"
+    fi
+    if [[ -s "$PENDING_REVIEW" && ! -e "$REVIEW_MARKER" ]]; then
+        echo 'No completed review. Inspect the last snapshot operation before starting another review.'
     fi
     if [[ -s "$MARKER" ]]; then echo "Seed run ID: $(cat "$MARKER")"; fi
 }
@@ -85,13 +95,50 @@ EC2_UUID=$(local_val 'SELECT @@server_uuid;')
 RDS_UUID=$(rds_val 'SELECT @@server_uuid;')
 [[ -n "$EC2_UUID" && -n "$RDS_UUID" && "$EC2_UUID" != "$RDS_UUID" ]] || fail 'Source and target identity not distinct.'
 [[ "$(local_val 'SELECT @@server_id;')" == 2002 && "$(rds_val 'SELECT @@server_id;')" != 2002 ]] || fail 'Wrong DB server.'
+# Sample a failed interval for diagnostics. Never print event payloads, queries
+# or table names. This output is bounded and cannot authorize any operation.
+review_diagnostics() {
+    local rid uuid src pos rest dst end prefix num last i file first
+    [[ -s "$REVIEW_MARKER" && ! -e "$MARKER" ]] || return 0
+    read -r rid uuid src pos rest < "$REVIEW_MARKER" || return 0
+    [[ "$uuid" == "$RDS_UUID" && "$src" =~ ^([a-zA-Z0-9._-]+)[.]([0-9]{6,10})$ ]] || return 0
+    prefix=${BASH_REMATCH[1]} num=$((10#${BASH_REMATCH[2]}))
+    [[ "$pos" =~ ^[0-9]{1,10}$ && "$rid" =~ ^[0-9]+-[0-9]+$ ]] || return 0
+    read -r dst end rest <<< "$(rds_val 'SHOW BINARY LOG STATUS;')"
+    [[ "${dst%.*}" == "$prefix" && "${dst##*.}" =~ ^[0-9]{6,10}$ && "$end" =~ ^[0-9]+$ ]] || return 0
+    [[ "$src:$pos" != "$dst:$end" ]] || return 0
+    last=$((10#${dst##*.}))
+    echo "Review $rid: $src:$pos -> $dst:$end (sample only, up to 4 files x 16 events)"
+    for ((i=num; i<=last && i<num+4; i++)); do
+        printf -v file '%s.%06d' "$prefix" "$i"
+        first=4
+        if (( i == num )); then first=$pos; fi
+        if ! rds_mysql --quick -N -B -e "SHOW BINLOG EVENTS IN '$file' FROM $first LIMIT 16;" 2>/dev/null |
+            awk -F '\t' -v f="$file" '
+              NF==6 && $1==f && $2~/^[0-9]+$/ && $3~/^[A-Za-z0-9_]+$/ && $5~/^[0-9]+$/ {
+                scope=""
+                if ($3=="Table_map") {
+                    if ($6 ~ /^table_id: [0-9]+ \(soldining\./) scope=" [soldining]"
+                    else if ($6 ~ /^table_id: [0-9]+ \(mysql\./) scope=" [mysql]"
+                    else scope=" [other/unknown]"
+                }
+                print f ":" $2 "-" $5, $3 scope
+              }'; then
+            echo "Could not inspect $file. Check log retention and read permissions."
+        fi
+    done
+    return 0
+}
 if [[ "$MODE" == status ]]; then
     local_status
     echo '===== RDS ====='
     rds_mysql -e 'SELECT @@version,@@server_uuid,@@server_id,@@read_only,@@super_read_only,@@log_bin; SHOW BINARY LOG STATUS;'
     show_status "$(rds_mysql -e 'SHOW REPLICA STATUS\G')"
+    review_diagnostics
     exit 0
 fi
+[[ -s "$BASE/replication-complete" && "$(cat "$BASE/replication-complete")" == "$RDS_UUID" ]] ||
+    fail 'RDS UUID differs from the original replication source. Inspect before recovery.'
 # Conservative policy for a two-way topology: identical MySQL 8.4 patch versions.
 EC2_VER=$(local_val 'SELECT VERSION();')
 RDS_VER=$(rds_val 'SELECT VERSION();')
@@ -119,6 +166,18 @@ read_coord() {
     IFS=$'\t' read -r LOG_FILE LOG_POS extra <<< "$result"
     [[ "$LOG_FILE" =~ ^[a-zA-Z0-9._-]+$ && "$LOG_POS" =~ ^[0-9]+$ ]] || fail 'Invalid binlog coordinate.'
 }
+verify_source_position() {
+    local file=$1 pos=$2
+    [[ "$file" =~ ^[a-zA-Z0-9._-]+$ && "$pos" =~ ^[1-9][0-9]*$ && "$pos" -ge 4 ]] ||
+        fail 'Invalid baseline coordinate.'
+    local_mysql -N -B -e 'SHOW BINARY LOGS;' |
+        awk -v f="$file" -v p="$pos" '$1==f && $2+0>=p+0 {found=1} END {exit !found}' ||
+        fail 'Source binlog unavailable.'
+}
+single_channel() {
+    [[ $(grep -cE '^[[:space:]]*Source_Host:' <<< "$1") == 1 ]] ||
+        fail 'Expected exactly one replication channel.'
+}
 wait_pos() {
     local fn=$1 file=$2 pos=$3 result
     result=$($fn "SELECT SOURCE_POS_WAIT('$file',$pos,120);")
@@ -137,6 +196,7 @@ wait_healthy() {
     local fn=$1 host=$2 uuid=$3 user=$4 s i
     for i in $(seq 1 60); do
         s=$($fn -e 'SHOW REPLICA STATUS\G')
+        single_channel "$s"
         if healthy "$s" "$host" "$uuid" "$user"; then
             if [[ "$fn" == local_mysql ]]; then
                 [[ $(field "$s" Source_SSL_Verify_Server_Cert) == Yes && $(field "$s" Replicate_Do_DB) == soldining ]] || fail 'Forward TLS/filter mismatch.'
@@ -150,6 +210,7 @@ wait_healthy() {
 }
 # Normalize equivalent MySQL DDL representations.
 normalize_schema() {
+    # shellcheck disable=SC2016
     sed -E \
       -e 's/AUTO_INCREMENT=[0-9]+ ?//g' \
       -e 's/^([[:space:]]*`[^`]+`[[:space:]]+(varchar\([0-9]+\)|text)[[:space:]]+)CHARACTER SET utf8mb4 (COLLATE utf8mb4_unicode_ci)/\1\3/'
@@ -267,57 +328,171 @@ reverse_guard() {
     [[ "$(rds_val 'SELECT @@read_only;')" == 1 ]] || fail 'RDS is not read-only.'
     local s
     s=$(rds_mysql -e 'SHOW REPLICA STATUS\G')
-    [[ $(field "$s" Source_Host) == "$REPLICA_IP" && $(field "$s" Source_User) == soldining_reverse_repl && $(field "$s" Replicate_Wild_Do_Table) == 'soldining.%' ]] || fail 'Reverse channel or filter mismatch.'
+    single_channel "$s"
+    [[ $(field "$s" Source_SSL_Allowed) == Yes && $(field "$s" Source_Port) == 3306 &&
+       $(field "$s" Source_Host) == "$REPLICA_IP" && $(field "$s" Source_User) == soldining_reverse_repl && $(field "$s" Replicate_Wild_Do_Table) == 'soldining.%' ]] || fail 'Reverse channel or filter mismatch.'
+}
+verify_forward_login() {
+    PW=$(sm get-secret-value --secret-id "$FORWARD_SECRET" --query SecretString --output text |
+      python3 -c 'import json,sys,re; s=json.load(sys.stdin); assert s["username"]=="soldining_repl" and re.fullmatch(r"[0-9a-f]{28}Aa1!",s["password"]); print(s["password"])')
+    # Verify the original forward account and its password without rotating it.
+    printf '[client]\nuser=soldining_repl\npassword="%s"\n' "$PW" > "$WORK/repl.cnf"
+    docker cp "$WORK/repl.cnf" "$CONTAINER:$CTMP/repl.cnf"
+    docker exec "$CONTAINER" chmod 600 "$CTMP/repl.cnf"
+    docker exec "$CONTAINER" mysql --defaults-extra-file="$CTMP/repl.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 -e 'SELECT CURRENT_USER();' >/dev/null
+    # The replication thread runs as mysql, not the root client.
+    docker exec --user mysql "$CONTAINER" sh -c 'test -r "$1"' check-ca "$CA" || fail 'MySQL cannot read the RDS CA bundle.'
 }
 verify_rds_app() {
+    local sql='SELECT COUNT(*) FROM restaurants;'
+    if [[ "${1:-}" != read-only ]]; then
+        sql+=' START TRANSACTION; UPDATE reservations SET status=status WHERE 1=0; ROLLBACK;'
+    fi
     sm get-secret-value --secret-id "$RDS_APP_SECRET_ARN" --query SecretString --output text |
       python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["username"]=="soldining_app" and s["host"]==sys.argv[1] and s["dbname"]=="soldining" and int(s["port"])==3306; print("[client]\nuser=soldining_app\npassword="+json.dumps(s["password"]))' "$RDS_HOST" > "$WORK/app.cnf"
     docker cp "$WORK/app.cnf" "$CONTAINER:$CTMP/app.cnf"
     docker exec "$CONTAINER" chmod 600 "$CTMP/app.cnf"
-    docker exec "$CONTAINER" mysql --defaults-extra-file="$CTMP/app.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 --database=soldining -e 'SELECT COUNT(*) FROM restaurants; START TRANSACTION; UPDATE reservations SET status=status WHERE 1=0; ROLLBACK;' >/dev/null
+    docker exec "$CONTAINER" mysql --defaults-extra-file="$CTMP/app.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 --database=soldining -e "$sql" >/dev/null
     echo 'RDS application Secret, TLS and SQL authorization verified.'
 }
-# Bind approval to the reviewed old RDS identity and binary-log position.
-# Local variables prevent this verification from overwriting the EC2 seed coordinate.
-check_review_evidence() {
-    local review_id uuid file pos extra LOG_FILE LOG_POS
-
-    [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$REVIEW_MARKER" ]] \
-        || fail 'Missing approved review evidence.'
-
-    read -r review_id uuid file pos extra < "$REVIEW_MARKER"
-
-    [[ "$review_id" == "$APPROVED_RUN_ID" &&
-       "$uuid" == "$RDS_UUID" &&
-       -z "$extra" ]] \
-        || fail 'Review ID or old RDS identity changed.'
-
-    read_coord rds_val
-
-    echo "===== RDS REVIEW EVIDENCE ====="
-    echo "Review ID       : $review_id"
-    echo "Reviewed File   : $file"
-    echo "Reviewed Pos    : $pos"
-    echo "Current File    : $LOG_FILE"
-    echo "Current Pos     : $LOG_POS"
-
-    if [[ "$LOG_FILE" != "$file" ||
-          "$LOG_POS" != "$pos" ]]; then
-
-        fail 'Old RDS binlog advanced since review; review again.'
-    fi
-
-    echo "RDS review evidence verified."
+# The old RDS is reviewed independently of the moving EC2 writer. Preserve
+# table definitions, AUTO_INCREMENT, row values and database defaults in the hash.
+review_dump() {
+    rds_dump --default-character-set=utf8mb4 --single-transaction --skip-lock-tables \
+        --set-gtid-purged=OFF --no-tablespaces --skip-triggers --skip-dump-date \
+        --order-by-primary --skip-extended-insert --hex-blob --databases soldining
 }
-check_seed_approval() {
+review_digest() {
+    # Stream the dump. Never put business rows in SSM output or shell variables.
+    review_dump | python3 -c '
+import hashlib, sys
+digest = hashlib.sha256()
+last, tables = b"", 0
+for line in sys.stdin.buffer:
+    digest.update(line)
+    tables += line.startswith(b"CREATE TABLE `")
+    last = line.rstrip()
+if tables != 4 or last != b"-- Dump completed":
+    sys.exit("Incomplete review dump.")
+print(digest.hexdigest())'
+}
+
+# A change of file/offset alone is inconclusive. From the reviewed offset
+# through the *exact* new EOF, accept only a contiguous chain of MySQL rotations.
+# Each closed file must name its immediate successor. A query, row, GTID, gap,
+# missing file, server error or unknown event invalidates the review.
+verify_log_interval() {
+    local src=$1 start=$2 dst=$3 end=$4 prefix suffix number last next_file next_num from
+    [[ "$src" =~ ^([a-zA-Z0-9._-]+)[.]([0-9]{6,10})$ ]] || fail 'Invalid reviewed binlog file.'
+    prefix=${BASH_REMATCH[1]} suffix=${BASH_REMATCH[2]}
+    [[ "$start" =~ ^[1-9][0-9]{0,9}$ && "$end" =~ ^[1-9][0-9]{0,9}$ &&
+       "$start" -ge 4 && "$end" -ge 4 ]] || fail 'Invalid review positions.'
+    if [[ "$src" == "$dst" ]]; then
+        [[ "$start" == "$end" ]] || fail 'Old RDS position changed within the reviewed file. Run status to inspect events and reconcile before a new review.'
+        return 0
+    fi
+    [[ "${dst%.*}" == "$prefix" && "${dst##*.}" =~ ^[0-9]{6,10}$ ]] ||
+        fail 'Unexpected RDS binlog series. Review again.'
+    number=$((10#$suffix))
+    last=$((10#${dst##*.}))
+    (( last > number && last - number <= 32 )) || fail 'Invalid or excessive binlog interval. Review again.'
+    from=$start
+    while :; do
+        next_file=''
+        if (( number < last )); then
+            printf -v next_num '%0*d' "${#suffix}" "$((number+1))"
+            next_file="$prefix.$next_num"
+        else
+            [[ "$src" == "$dst" ]] || fail 'Unexpected binlog sequence.'
+        fi
+        # Batch output escapes tabs/newlines in Info. Do not print SQL/payloads.
+        # LIMIT 4 includes one unexpected row beyond the longest allowed sequence.
+        if ! rds_mysql --quick -N -B -e "SHOW BINLOG EVENTS IN '$src' FROM $from LIMIT 4;" |
+          awk -F '\t' -v file="$src" -v pos="$from" -v target="$next_file" -v last="$end" '
+            BEGIN { header = (pos == 4) ? 2 : 0 }
+            NF != 6 || $1 != file || $2 != pos || $5 !~ /^[0-9]+$/ || $5+0 <= pos+0 { bad=1; exit }
+            {
+                if (NR == 1 && header) ok=($3 == "Format_desc")
+                else if (NR == 2 && header) ok=($3 == "Previous_gtids")
+                else ok=(target != "" && NR == header+1 && $3 == "Rotate" && $6 == target ";pos=4")
+                if (!ok) {
+                    if ($3 ~ /^[A-Za-z0-9_]+$/ && $2 ~ /^[0-9]+$/)
+                        print "Unexpected binlog event at " file ":" $2, $3 > "/dev/stderr"
+                    bad=1; exit
+                }
+                pos=$5
+            }
+            END {exit (bad || NR != header+(target != "") || (target == "" && pos != last))}'; then
+            fail "Cannot prove rotation only from $src:$from. Run status. Inspect old RDS writes or missing logs before a new review."
+        fi
+        [[ -n "$next_file" ]] || break
+        src=$next_file from=4
+        number=$((number+1))
+    done
+    echo 'Verified metadata-only binlog rotation.'
+}
+
+# Keep these local: seed uses LOG_FILE/LOG_POS for the EC2 source.
+check_review_evidence() {
+    local review_id uuid file pos digest proof extra LOG_FILE LOG_POS current
+    [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$REVIEW_MARKER" ]] ||
+        fail 'Missing review ID or evidence.'
+    read -r review_id uuid file pos digest proof extra < "$REVIEW_MARKER"
+    [[ "$review_id" == "$APPROVED_RUN_ID" && "$uuid" == "$RDS_UUID" && -z "$extra" ]] ||
+        fail 'Review ID or old RDS identity changed.'
+    [[ "$digest" =~ ^[0-9a-f]{64}$ && $(wc -l < "$REVIEW_MARKER") == 1 ]] ||
+        fail 'Legacy or invalid review. Run a new review to capture the soldining digest.'
+    [[ "$proof" =~ ^[0-9a-f]{64}$ && "$proof" == "$SNAPSHOT_PROOF" ]] ||
+        fail 'Missing or changed review snapshot. Inspect and run a new review.'
+    check_schema rds_val
+    current=$(review_digest) || fail 'Cannot fingerprint old RDS.'
+    [[ "$current" == "$digest" ]] || fail 'Old RDS rows or schema changed. Reconcile and review again.'
+    read_coord rds_val
+    echo "Review $review_id: $file:$pos -> $LOG_FILE:$LOG_POS"
+    verify_log_interval "$file" "$pos" "$LOG_FILE" "$LOG_POS"
+    file=$LOG_FILE pos=$LOG_POS
+    read_coord rds_val
+    [[ "$file" == "$LOG_FILE" && "$pos" == "$LOG_POS" && "$(rds_val 'SELECT @@server_uuid;')" == "$uuid" ]] ||
+        fail 'RDS changed while checking review evidence. Inspect and review again.'
+    echo 'RDS review evidence verified.'
+}
+check_seed_run_id() {
     [[ "$APPROVED_RUN_ID" =~ ^[0-9]+-[0-9]+$ && -s "$MARKER" &&
-       "$(cat "$MARKER")" == "$APPROVED_RUN_ID" ]] || fail 'Approval is not for the current seed run.'
+       "$(cat "$MARKER")" == "$APPROVED_RUN_ID" ]] || fail 'Seed run ID does not match the current seed.'
 }
 case "$MODE" in
+confirm-ro)
+    wait_ro 1
+    echo 'RDS read_only=1 confirmed by SQL.'
+    ;;
+snapshot-check)
+    new_cycle_guard
+    wait_ro 1; no_channel rds_mysql
+    check_schema local_val; check_schema rds_val
+    before=$(review_digest) || fail 'Cannot fingerprint soldining before snapshot.'
+    wait_ro 1; no_channel rds_mysql
+    # Preserve the previous coordinates for diagnosis, but never allow them
+    # to authorize a restore once another snapshot has been requested.
+    if [[ -e "$REVIEW_MARKER" || -e "$PENDING_REVIEW" ]]; then
+        install -d -m 700 "$BASE/failback-reviews"
+        archive="$BASE/failback-reviews/before-$RUN_ID"
+        mkdir -m 700 "$archive"
+        for previous in "$REVIEW_MARKER" "$PENDING_REVIEW"; do
+            if [[ -e "$previous" ]]; then mv "$previous" "$archive/"; fi
+        done
+    fi
+    printf '%s %s %s\n' "$RUN_ID" "$RDS_UUID" "$before" > "$PENDING_REVIEW.new"
+    mv "$PENDING_REVIEW.new" "$PENDING_REVIEW"
+    echo 'RDS fenced and soldining fingerprint recorded before snapshot.'
+    ;;
 review)
-    new_cycle_guard; wait_ro 1
-    # A failed or interrupted new review must not leave prior approval valid.
-    rm -f "$REVIEW_MARKER"
+    new_cycle_guard
+    [[ -s "$PENDING_REVIEW" && ! -e "$REVIEW_MARKER" && "$SNAPSHOT_PROOF" =~ ^[0-9a-f]{64}$ ]] ||
+        fail 'Missing pre-snapshot evidence or verified snapshot.'
+    read -r pending_id pending_uuid before extra < "$PENDING_REVIEW"
+    [[ "$pending_id" == "$RUN_ID" && "$pending_uuid" == "$RDS_UUID" &&
+       "$before" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] || fail 'Snapshot run or RDS UUID changed.'
+    wait_ro 1
     no_channel rds_mysql
     check_schema local_val; check_schema rds_val
     read_coord rds_val
@@ -330,38 +505,62 @@ review)
     if [[ -s "$BASE/pre-promotion-status.txt" ]]; then
         grep -E '^[[:space:]]*(Relay_Source_Log_File|Exec_Source_Log_Pos):' "$BASE/pre-promotion-status.txt" || true
     fi
-    wait_ro 1
+    REVIEW_DIGEST=$(review_digest) || fail 'Unable to capture complete RDS review digest.'
+    [[ "$REVIEW_DIGEST" == "$before" ]] || fail 'Old RDS soldining changed during snapshot. Reconcile before a new review.'
+    echo 'Pre/post snapshot soldining digests match. Recording post-snapshot coordinates.'
+    wait_ro 1; no_channel rds_mysql
     read_coord rds_val
-    [[ "$LOG_FILE" == "$REVIEW_START_FILE" && "$LOG_POS" == "$REVIEW_START_POS" ]] || fail 'Old RDS binlog changed during review.'
-    printf '%s %s %s %s\n' "$RUN_ID" "$RDS_UUID" "$LOG_FILE" "$LOG_POS" > "$REVIEW_MARKER.new"
+    verify_log_interval "$REVIEW_START_FILE" "$REVIEW_START_POS" "$LOG_FILE" "$LOG_POS"
+    printf '%s %s %s %s %s %s\n' "$RUN_ID" "$RDS_UUID" "$LOG_FILE" "$LOG_POS" "$REVIEW_DIGEST" "$SNAPSHOT_PROOF" > "$REVIEW_MARKER.new"
     mv "$REVIEW_MARKER.new" "$REVIEW_MARKER"
-    echo "Review ID: $RUN_ID (counts and coordinates are not reconciliation proof)"
+    rm -f "$PENDING_REVIEW"
+    echo "Review ID: $RUN_ID (RDS fingerprint recorded. Reconcile RDS-only data separately.)"
     ;;
 review-check)
     new_cycle_guard; wait_ro 1
     no_channel rds_mysql
     check_review_evidence
-    echo 'Approved old RDS review evidence is current.'
+    echo 'Old RDS review evidence is current.'
+    ;;
+backup)
+    new_cycle_guard; wait_ro 1; no_channel rds_mysql
+    check_schema local_val
+    check_review_evidence
+    RUN_DIR="$BASE/failback-runs/$RUN_ID"
+    install -d -m 700 "$BASE/failback-runs"
+    mkdir -m 700 "$RUN_DIR"
+    cp "$REVIEW_MARKER" "$RUN_DIR/review.txt"
+    printf '%s\n' "$EC2_UUID" > "$RUN_DIR/ec2-uuid.txt"
+    # Keep RDS read-only through both dumps. EC2 remains the application writer.
+    local_dump --default-character-set=utf8mb4 --single-transaction --source-data=2 \
+        --set-gtid-purged=OFF --no-tablespaces --skip-lock-tables --databases soldining > "$RUN_DIR/ec2-baseline.sql"
+    grep -q '^-- Dump completed on' "$RUN_DIR/ec2-baseline.sql" || fail 'Incomplete EC2 dump.'
+    coord=$(python3 -c '
+import re,sys
+pattern = re.compile(rb"^-- CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE=\x27([a-zA-Z0-9._-]+)\x27, SOURCE_LOG_POS=(\d+);")
+with open(sys.argv[1],"rb") as dump:
+    hits = [m.groups() for line in dump if (m := pattern.match(line))]
+if len(hits) != 1:
+    sys.exit("Missing or ambiguous EC2 baseline position.")
+print(*(s.decode("ascii") for s in hits[0]))' "$RUN_DIR/ec2-baseline.sql")
+    printf '%s\n' "$coord" > "$RUN_DIR/baseline-position.txt"
+    echo "Baseline position: $coord"
+    review_dump > "$RUN_DIR/rds-before-restore.sql"
+    [[ "$(sha256sum "$RUN_DIR/rds-before-restore.sql" | cut -d' ' -f1)" == "$(awk '{print $5}' "$REVIEW_MARKER")" ]] ||
+        fail 'Backup no longer matches the reviewed RDS. Reconcile and review again.'
+    (cd "$RUN_DIR" && sha256sum ec2-baseline.sql baseline-position.txt rds-before-restore.sql review.txt ec2-uuid.txt > SHA256SUMS)
+    wait_ro 1
+    echo 'Backups staged. Old RDS remains read-only.'
     ;;
 seed)
-    new_cycle_guard; wait_ro 0
-    check_review_evidence
-    no_channel rds_mysql
-    check_schema local_val; check_schema rds_val
+    new_cycle_guard; wait_ro 0; no_channel rds_mysql
+    check_schema local_val
     RUN_DIR="$BASE/failback-runs/$RUN_ID"
-    install -d -m 700 "$RUN_DIR"
-    # Persistent marker BEFORE destructive action: a failed prepare never reseeds blindly.
-    printf '%s\n' "$RUN_ID" > "$MARKER"
-    local_dump --single-transaction --source-data=2 --set-gtid-purged=OFF --no-tablespaces --skip-lock-tables --databases soldining > "$RUN_DIR/ec2-baseline.sql"
-    test -s "$RUN_DIR/ec2-baseline.sql"
-    grep -q '^-- Dump completed on' "$RUN_DIR/ec2-baseline.sql" || fail 'Incomplete EC2 dump.'
-    coord=$(python3 -c 'import re,sys; s=open(sys.argv[1]).read(); m=re.findall(r"^-- CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE=\x27([a-zA-Z0-9._-]+)\x27, SOURCE_LOG_POS=(\d+);",s,re.M); assert len(m)==1; print(*m[0])' "$RUN_DIR/ec2-baseline.sql")
-    read -r LOG_FILE LOG_POS <<< "$coord"
-    printf '%s %s\n' "$LOG_FILE" "$LOG_POS" > "$RUN_DIR/baseline-position.txt"
-    echo "Baseline position: $LOG_FILE $LOG_POS"
-    # Keep the old RDS business data as a second backup in addition to the RDS snapshot.
-    rds_dump --single-transaction --set-gtid-purged=OFF --no-tablespaces --skip-lock-tables --databases soldining > "$RUN_DIR/rds-before-restore.sql"
-    grep -q '^-- Dump completed on' "$RUN_DIR/rds-before-restore.sql" || fail 'Incomplete old RDS dump.'
+    (cd "$RUN_DIR" && sha256sum -c --strict SHA256SUMS) || fail 'Backup checksum verification failed.'
+    cmp -s "$REVIEW_MARKER" "$RUN_DIR/review.txt" && [[ "$(cat "$RUN_DIR/ec2-uuid.txt")" == "$EC2_UUID" ]] ||
+        fail 'Review or EC2 source changed after backup.'
+    read -r LOG_FILE LOG_POS < "$RUN_DIR/baseline-position.txt"
+    verify_source_position "$LOG_FILE" "$LOG_POS"
     # A new 32-byte password per cycle. The exact same value goes to EC2 and RDS.
     PW="$(openssl rand -hex 14)Aa1!"
     printf '{"username":"soldining_reverse_repl","password":"%s"}\n' "$PW" > "$WORK/reverse.json"
@@ -375,22 +574,26 @@ GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'soldining_reverse_repl'@'
 SQL
     then fail 'Reverse replication account setup failed (secret-bearing SQL output suppressed).'; fi
     # Only the isolated RDS business DB is replaced; EC2 and MySQL system schemas are untouched.
+    new_cycle_guard; no_channel rds_mysql
+    [[ "$(rds_val 'SELECT @@read_only,@@super_read_only;')" == $'0\t0' ]] || fail 'RDS not writable for seed.'
     check_review_evidence
+    # From here a partial restore is possible. Never automatically reseed.
+    printf '%s\n' "$RUN_ID" > "$MARKER"
     rds_mysql -e 'DROP DATABASE soldining;'
-    rds_mysql < "$RUN_DIR/ec2-baseline.sql"
+    rds_mysql --default-character-set=utf8mb4 < "$RUN_DIR/ec2-baseline.sql"
     check_schema rds_val
     if ! rds_mysql >/dev/null 2>"$WORK/sql-error" <<SQL
 CALL mysql.rds_set_external_source('$REPLICA_IP',3306,'soldining_reverse_repl','$PW','$LOG_FILE',$LOG_POS,1);
 SQL
     then fail 'RDS external source setup failed (secret-bearing SQL output suppressed).'; fi
     unset PW
+    touch "$RUN_DIR/source-configured"
     echo 'RDS baseline and external source configured. Replication not yet started.'
     ;;
 reverse-start)
     primary_guard; wait_ro 1; reverse_guard
     [[ "$(cat "$MARKER")" == "$RUN_ID" && ! -e "$READY" ]] || fail 'Unexpected seed run.'
     s=$(rds_mysql -e 'SHOW REPLICA STATUS\G')
-    [[ $(field "$s" Replica_IO_Running) == No && $(field "$s" Replica_SQL_Running) == No ]] || fail 'Reverse already running; inspect.'
     [[ ! -e "$FENCED" ]] ||
         fail 'Cutover already started.'
     SEED_DIR="$BASE/failback-runs/$RUN_ID"
@@ -399,47 +602,60 @@ reverse-start)
     grep -q '^-- Dump completed on' \
         "$SEED_DIR/ec2-baseline.sql" ||
         fail 'Incomplete EC2 dump.'
-    grep -q '^-- Dump completed on' \
+    grep -Eq '^-- Dump completed( on .*)?$' \
         "$SEED_DIR/rds-before-restore.sql" ||
         fail 'Incomplete RDS backup.'
     read -r BASE_FILE BASE_POS \
         < "$SEED_DIR/baseline-position.txt"
-    [[ "$BASE_FILE" =~ ^[a-zA-Z0-9._-]+$ &&
-    "$BASE_POS" =~ ^[0-9]+$ ]] ||
-        fail 'Invalid baseline coordinate.'
-    [[ $(field "$s" Source_Log_File) == "$BASE_FILE" &&
-    $(field "$s" Read_Source_Log_Pos) == "$BASE_POS" &&
-    $(field "$s" Relay_Source_Log_File) == "$BASE_FILE" &&
-    $(field "$s" Exec_Source_Log_Pos) == "$BASE_POS" ]] ||
-        fail 'Seed coordinate mismatch.'
-    local_mysql -N -B -e 'SHOW BINARY LOGS;' |
-        awk -v f="$BASE_FILE" -v p="$BASE_POS" \
-        '$1==f && $2>=p {found=1} END {exit !found}' ||
-        fail 'Source binlog unavailable.'
-    echo "Seed checkpoint verified: $BASE_FILE $BASE_POS"    
-    rds_mysql -e 'CALL mysql.rds_start_replication;'
+    verify_source_position "$BASE_FILE" "$BASE_POS"
+    if [[ -f "$SEED_DIR/SHA256SUMS" ]]; then
+        [[ -f "$SEED_DIR/source-configured" && "$(cat "$SEED_DIR/ec2-uuid.txt")" == "$EC2_UUID" ]] ||
+            fail 'Source configuration incomplete or EC2 identity changed.'
+    fi
+    if [[ $(field "$s" Replica_IO_Running) == No && $(field "$s" Replica_SQL_Running) == No ]]; then
+        [[ $(field "$s" Source_Log_File) == "$BASE_FILE" &&
+           $(field "$s" Read_Source_Log_Pos) == "$BASE_POS" &&
+           $(field "$s" Relay_Source_Log_File) == "$BASE_FILE" &&
+           $(field "$s" Exec_Source_Log_Pos) == "$BASE_POS" &&
+           $(field "$s" Last_IO_Errno) == 0 && $(field "$s" Last_SQL_Errno) == 0 ]] ||
+            fail 'Seed coordinate mismatch or channel error.'
+        echo "Seed checkpoint verified: $BASE_FILE $BASE_POS"
+        touch "$SEED_DIR/start-requested"
+        rds_mysql -e 'CALL mysql.rds_start_replication;'
+    else
+        [[ -e "$SEED_DIR/start-requested" ]] || fail 'Unexpected running reverse channel.'
+        echo 'Start already requested. Rechecking reverse CDC without resetting the channel.'
+    fi
     wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
     read_coord local_val; wait_pos rds_val "$LOG_FILE" "$LOG_POS"
+    wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
     touch "$READY"
     echo 'Reverse CDC ready (TLS encryption, RDS external-source server certificate verification not enabled).'
     ;;
 cutover-check)
     primary_guard; reverse_guard
-    check_seed_approval
+    check_seed_run_id
     [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Reverse prepare incomplete or cutover already started.'
     wait_healthy rds_mysql "$REPLICA_IP" "$EC2_UUID" soldining_reverse_repl
-    # Validate the existing forward credential before beginning maintenance.
-    sm get-secret-value --secret-id "$FORWARD_SECRET" --query SecretString --output text |
-      python3 -c 'import json,sys,re; s=json.load(sys.stdin); assert s["username"]=="soldining_repl" and re.fullmatch(r"[0-9a-f]{28}Aa1!",s["password"])'
+    # Test both credentials and the server-side CA file before fencing the writer.
+    verify_forward_login
+    unset PW
+    verify_rds_app read-only
+    read_coord local_val; wait_pos rds_val "$LOG_FILE" "$LOG_POS"
     echo 'Cutover preflight OK.'
     ;;
 fence-and-drain)
     primary_guard; reverse_guard
-    check_seed_approval
+    check_seed_run_id
     [[ -e "$READY" && ! -e "$FENCED" ]] || fail 'Invalid cutover stage.'
     local_mysql -e 'SET PERSIST read_only=ON; SET PERSIST super_read_only=ON;'
     [[ "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' ]] || fail 'EC2 write fence not confirmed.'
-    [[ "$(local_val 'SELECT COUNT(*) FROM information_schema.innodb_trx;')" == 0 ]] || fail 'EC2 transactions remain.'
+    for _ in {1..30}; do
+        pending=$(local_val 'SELECT COUNT(*) FROM information_schema.innodb_trx;')
+        [[ "$pending" == 0 ]] && break
+        sleep 1
+    done
+    [[ "$pending" == 0 ]] || fail 'EC2 transactions remain.'
     read_coord local_val
     FINAL_FILE=$LOG_FILE FINAL_POS=$LOG_POS
     echo "EC2 final position: $FINAL_FILE $FINAL_POS"
@@ -459,18 +675,13 @@ fence-and-drain)
     echo 'EC2 fenced; reverse CDC drained, compared and removed.'
     ;;
 forward-start)
+    check_seed_run_id
     [[ -s "$FENCED" && "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' ]] || fail 'EC2 is not fenced.'
     no_channel local_mysql; no_channel rds_mysql
     wait_ro 0
     [[ "$(rds_val 'SELECT @@read_only,@@super_read_only;')" == $'0\t0' ]] || fail 'RDS is not writable.'
     compare_data
-    PW=$(sm get-secret-value --secret-id "$FORWARD_SECRET" --query SecretString --output text |
-      python3 -c 'import json,sys,re; s=json.load(sys.stdin); assert s["username"]=="soldining_repl" and re.fullmatch(r"[0-9a-f]{28}Aa1!",s["password"]); print(s["password"])')
-    # Verify the original forward account and its password without rotating it.
-    printf '[client]\nuser=soldining_repl\npassword="%s"\n' "$PW" > "$WORK/repl.cnf"
-    docker cp "$WORK/repl.cnf" "$CONTAINER:$CTMP/repl.cnf"
-    docker exec "$CONTAINER" chmod 600 "$CTMP/repl.cnf"
-    docker exec "$CONTAINER" mysql --defaults-extra-file="$CTMP/repl.cnf" --host="$RDS_HOST" --port=3306 --ssl-mode=VERIFY_IDENTITY --ssl-ca="$CA" --connect-timeout=10 -e 'SELECT CURRENT_USER();' >/dev/null
+    verify_forward_login
     verify_rds_app
     rds_mysql -e "CALL mysql.rds_set_configuration('binlog retention hours',48);"
     read_coord rds_val
@@ -489,6 +700,7 @@ SQL
     echo 'Forward CDC established while application remains fenced.'
     ;;
 finalize)
+    check_seed_run_id
     [[ -s "$FENCED" && -s "$MARKER" && -e "$READY" ]] || fail 'Missing cutover evidence.'
     [[ "$(local_val 'SELECT @@read_only,@@super_read_only;')" == $'1\t1' && "$(rds_val 'SELECT @@read_only,@@super_read_only;')" == $'0\t0' ]] || fail 'Unexpected database roles.'
     no_channel rds_mysql

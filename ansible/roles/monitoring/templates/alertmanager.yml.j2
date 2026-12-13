@@ -25,13 +25,13 @@ receivers:
 
         text: |-
           {{ range .Alerts }}
-          *클라우드:* {{ .Labels.cloud | default "N/A" }}
-          *서비스:* {{ .Labels.service | default "N/A" }}
-          *구성 요소:* {{ .Labels.component | default "N/A" }}
+          *클라우드:* {{ or .Labels.cloud "N/A" }}
+          *서비스:* {{ or .Labels.service "N/A" }}
+          *구성 요소:* {{ or .Labels.component "N/A" }}
           *심각도:* {{ .Labels.severity }}
           *상태:* {{ .Status | toUpper }}
           *알림:* {{ .Annotations.summary }}
-          *상세 내용:* {{ .Annotations.description | default "N/A" }}
+          *상세 내용:* {{ or .Annotations.description "N/A" }}
           *발생 시각:* {{ .StartsAt }}
           {{ if eq .Status "resolved" }}
           *복구 시각:* {{ .EndsAt }}

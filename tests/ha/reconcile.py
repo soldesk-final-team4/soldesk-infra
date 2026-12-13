@@ -5,6 +5,7 @@ import csv
 import json
 from collections import Counter, defaultdict
 from datetime import datetime
+from decimal import Decimal
 
 
 def stamp(s):
@@ -22,8 +23,14 @@ def read_events(path):
     with open(path, encoding='utf-8') as f:
         for line in f:
             if 'HA_EVENT ' in line:
+                # k6 --log-format json wraps console.log in a JSON message.
+                if line.lstrip().startswith('{'):
+                    line = json.loads(line)['msg']
                 tail = line.split('HA_EVENT ', 1)[1]
-                yield json.JSONDecoder().raw_decode(tail)[0]
+                event = json.JSONDecoder().raw_decode(tail)[0]
+                if type(event['ok']) is not bool or stamp(event['end']) < stamp(event['start']):
+                    raise ValueError('Invalid k6 sample')
+                yield event
 
 
 def compare(events, rows, t0=None):
@@ -42,7 +49,8 @@ def compare(events, rows, t0=None):
         if e['ok']:
             if not match:
                 missing.append(e)
-            elif not any(int(r['id']) == e['id'] and int(r['unit_price']) == e['unit_price'] and
+            elif not any(int(r['id']) == e['id'] and
+                         Decimal(r['unit_price']) == Decimal(str(e['unit_price'])) and
                          r['status'] == e['expected_status'] for r in match):
                 mismatched.append(e)
         elif match:
@@ -57,7 +65,11 @@ def compare(events, rows, t0=None):
                   unacknowledged_but_present=ambiguous_present, unacknowledged_absent=ambiguous_absent,
                   unexpected_rows=extras, pre_fault_ack=len(pre) if t0 else None,
                   pre_fault_missing_or_mismatched=len(pre_bad) if t0 else None,
-                  oldest_affected_ack=min((e['end'] for e in pre_bad), default=None))
+                  oldest_affected_ack=min((e['end'] for e in pre_bad), key=stamp, default=None))
+    if t0 and pre:
+        # A bound for sampled acknowledged writes only, never a global RPO.
+        report['sampled_affected_ack_window_seconds'] = max(
+            (round((t0-stamp(e['end'])).total_seconds(), 3) for e in pre_bad), default=0)
     return report
 
 
@@ -90,16 +102,28 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('log'); p.add_argument('snapshot'); p.add_argument('--t0', type=stamp); p.add_argument('--until', type=stamp)
     args = p.parse_args()
+    if args.until and (not args.t0 or args.until <= args.t0):
+        p.error('--until must be after --t0')
     events = list(read_events(args.log))
     if not any(e['kind']=='write' for e in events):
         p.error('No write attempts in log')
     with open(args.snapshot, encoding='utf-8-sig', newline='') as f:
-        rows = list(csv.DictReader(f, delimiter='\t'))
+        reader = csv.DictReader(f, delimiter='\t')
+        if reader.fieldnames != 'id restaurant_id menu_id visit_date visit_time guests unit_price status'.split():
+            p.error('Invalid snapshot header')
+        rows = list(reader)
     report = compare(events, rows, args.t0)
+    incomplete = not report['acknowledged']
     if args.t0:
         report['recovery'] = recovery(events,args.t0,args.until)
+        incomplete = (incomplete or not report['pre_fault_ack'] or
+                      any(v['result'] in ('no_samples', 'recovery_not_confirmed')
+                          for v in report['recovery'].values()))
+    report['incomplete'] = incomplete
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    return int(any(report[k] for k in ('missing_ack','mismatched_ack','duplicate_keys','unexpected_rows')))
+    if any(report[k] for k in ('missing_ack','mismatched_ack','duplicate_keys','unexpected_rows')):
+        return 1
+    return 2 if incomplete else 0
 
 if __name__ == '__main__':
     raise SystemExit(main())
