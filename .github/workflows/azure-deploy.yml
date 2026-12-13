@@ -1,0 +1,225 @@
+name: Azure DR Application Deployment
+
+# ==========================================
+# 01. 수동 실행 설정
+# ==========================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Existing ECR WEB/WAS image tag"
+        required: true
+        type: string
+
+# ==========================================
+# 02. GitHub Actions 실행 권한
+# ==========================================
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: azure-dr-application
+  cancel-in-progress: false
+
+# ==========================================
+# 03. Azure 자동 배포 Job
+# ==========================================
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    env:
+      AZURE_RESOURCE_GROUP: soldesk-rg
+      AZURE_VM_NAME: SOL-DR-app-vm
+
+      KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
+
+      IDENTITY_CLIENT_ID: ${{ vars.AZURE_DR_IDENTITY_CLIENT_ID }}
+
+      IMAGE_TAG: ${{ inputs.image_tag }}
+
+    steps:
+      # ====================================
+      # 04. GitHub 코드 가져오기
+      # ====================================
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ====================================
+      # 05. 필수 변수 검증
+      # ====================================
+
+      - name: Validate configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for key in KEY_VAULT_NAME IDENTITY_CLIENT_ID IMAGE_TAG; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "::error::Missing variable: $key"
+              exit 1
+            fi
+          done
+
+          [[ "$KEY_VAULT_NAME" =~ ^[a-zA-Z0-9-]+$ ]]
+          [[ "$IDENTITY_CLIENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
+          [[ "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]
+
+      # ====================================
+      # 06. 자동화 코드 문법 검증
+      # ====================================
+
+      - name: Validate deployment scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash -n dr/azure/install-docker.sh
+          bash -n dr/azure/deploy.sh
+          bash -n dr/azure/healthcheck.sh
+
+          python3 -m py_compile \
+            dr/azure/configure-secrets.py
+
+          WEB_IMAGE=sol-web:check \
+          WAS_IMAGE=sol-was:check \
+          docker compose -f dr/azure/compose.yaml \
+            config --no-env-resolution --quiet
+
+      # ====================================
+      # 07. Azure OIDC 로그인
+      # ====================================
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # ====================================
+      # 08. VM 상태 및 관리 ID 확인
+      # ====================================
+
+      - name: Verify Azure VM
+        shell: bash
+        env:
+          IDENTITY_ID: ${{ vars.AZURE_DR_IDENTITY_ID }}
+        run: |
+          set -euo pipefail
+
+          az vm show \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_VM_NAME" \
+            --query identity.userAssignedIdentities \
+            -o json > /tmp/dr-identities.json
+
+          python3 - <<'PY'
+          import json
+          import os
+
+          data = json.load(open("/tmp/dr-identities.json")) or {}
+
+          expected = os.environ["IDENTITY_ID"].lower()
+
+          if expected not in [key.lower() for key in data]:
+              raise SystemExit("Required Managed Identity is not attached.")
+
+          print("Managed Identity verification: PASS")
+          PY
+
+      # ====================================
+      # 09. 배포 파일 패키징
+      # ====================================
+
+      - name: Build deployment script
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tar -czf /tmp/azure-dr.tar.gz \
+            -C dr/azure \
+            install-docker.sh \
+            configure-secrets.py \
+            compose.yaml \
+            deploy.sh \
+            healthcheck.sh
+
+          {
+            echo '#!/usr/bin/env bash'
+            echo 'set -euo pipefail'
+            echo 'umask 077'
+            echo 'install -d -m 700 /opt/soldesk-dr/azure'
+
+            echo "base64 -d > /tmp/azure-dr.tar.gz <<'PAYLOAD'"
+            base64 /tmp/azure-dr.tar.gz
+            echo 'PAYLOAD'
+
+            echo 'tar -xzf /tmp/azure-dr.tar.gz -C /opt/soldesk-dr/azure'
+            echo 'rm -f /tmp/azure-dr.tar.gz'
+            echo 'cd /opt/soldesk-dr/azure'
+
+            printf 'bash deploy.sh %q %q %q\n' \
+              "$KEY_VAULT_NAME" \
+              "$IDENTITY_CLIENT_ID" \
+              "$IMAGE_TAG"
+
+            echo 'echo SOL_DR_DEPLOY_SUCCESS'
+
+          } > /tmp/azure-dr-run.sh
+
+          bash -n /tmp/azure-dr-run.sh
+
+      # ====================================
+      # 10. Azure VM 자동 배포 실행
+      # ====================================
+
+      - name: Deploy WEB and WAS to Azure VM
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          az vm run-command invoke \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_VM_NAME" \
+            --command-id RunShellScript \
+            --scripts @/tmp/azure-dr-run.sh \
+            --output json > /tmp/dr-result.json
+
+          python3 - <<'PY'
+          import json
+          import re
+
+          data = json.load(open("/tmp/dr-result.json"))
+
+          messages = "\n".join(
+              str(item.get("message", ""))
+              for item in data.get("value", [])
+          )
+
+          if not re.search(
+              r"(?m)^SOL_DR_DEPLOY_SUCCESS\s*$",
+              messages
+          ):
+              raise SystemExit(
+                  "Remote deployment failed. Check Azure Run Command."
+              )
+
+          print("Azure DR remote deployment: PASS")
+          PY
+
+      # ====================================
+      # 11. 배포 완료
+      # ====================================
+
+      - name: Deployment completed
+        run: |
+          echo "Azure DR deployment completed."
