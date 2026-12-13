@@ -56,6 +56,197 @@ resource "aws_iam_policy" "reservation_notification" {
         Resource = local.reservation_ci_rule
       },
       {
+        Sid    = "ReservationBusLifecycle"
+        Effect = "Allow"
+
+        Action = [
+          "events:CreateEventBus",
+          "events:DeleteEventBus",
+          "events:UntagResource"
+        ]
+
+        Resource = local.reservation_ci_bus
+      },
+      {
+        Sid    = "ReservationRuleLifecycle"
+        Effect = "Allow"
+
+        Action = [
+          "events:PutRule",
+          "events:DeleteRule",
+          "events:RemoveTargets",
+          "events:UntagResource"
+        ]
+
+        Resource = local.reservation_ci_rule
+      },
+      {
+        Sid    = "ReservationTargetRegistration"
+        Effect = "Allow"
+
+        Action   = "events:PutTargets"
+        Resource = local.reservation_ci_rule
+
+        Condition = {
+          "ForAllValues:ArnEquals" = {
+            "events:TargetArn" = "arn:aws:lambda:${local.reservation_ci_region}:${local.reservation_ci_account}:function:SOL-LAB-ReservationNotification"
+          }
+
+          Null = {
+            "events:TargetArn" = "false"
+          }
+        }
+      },
+      {
+        Sid    = "ReservationPassLambdaRole"
+        Effect = "Allow"
+
+        Action   = "iam:PassRole"
+        Resource = local.reservation_ci_lambda_role
+
+        Condition = {
+          StringEquals = {
+            "iam:PassedToService" = "lambda.amazonaws.com"
+          }
+        }
+      },
+      {
+        Sid    = "ReservationPassEventRole"
+        Effect = "Allow"
+
+        Action   = "iam:PassRole"
+        Resource = local.reservation_ci_event_role
+
+        Condition = {
+          StringEquals = {
+            "iam:PassedToService" = "events.amazonaws.com"
+          }
+        }
+      },
+      {
+        Sid    = "ReservationLambdaBasicAttachment"
+        Effect = "Allow"
+
+        Action = [
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy"
+        ]
+
+        Resource = local.reservation_ci_lambda_role
+
+        Condition = {
+          ArnEquals = {
+            "iam:PolicyARN" = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+          }
+        }
+      },
+      {
+        Sid    = "ReservationEventPolicyAttachment"
+        Effect = "Allow"
+
+        Action = [
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy"
+        ]
+
+        Resource = local.reservation_ci_event_role
+
+        Condition = {
+          ArnEquals = {
+            "iam:PolicyARN" = local.reservation_ci_event_policy
+          }
+        }
+      },
+      {
+        Sid    = "ReservationCreateLambdaRole"
+        Effect = "Allow"
+
+        Action = [
+          "iam:CreateRole",
+          "iam:PutRolePermissionsBoundary"
+        ]
+
+        Resource = local.reservation_ci_lambda_role
+
+        Condition = {
+          ArnEquals = {
+            "iam:PermissionsBoundary" = aws_iam_policy.reservation_lambda_boundary.arn
+          }
+        }
+      },
+      {
+        Sid    = "ReservationCreateEventRole"
+        Effect = "Allow"
+
+        Action = [
+          "iam:CreateRole",
+          "iam:PutRolePermissionsBoundary"
+        ]
+
+        Resource = local.reservation_ci_event_role
+
+        Condition = {
+          ArnEquals = {
+            "iam:PermissionsBoundary" = aws_iam_policy.reservation_eventbridge_boundary.arn
+          }
+        }
+      },
+      {
+        Sid    = "ReservationRoleLifecycle"
+        Effect = "Allow"
+
+        Action = [
+          "iam:GetRole",
+          "iam:DeleteRole",
+          "iam:ListRoleTags",
+          "iam:UntagRole",
+          "iam:ListRolePolicies",
+          "iam:ListAttachedRolePolicies",
+          "iam:ListInstanceProfilesForRole"
+        ]
+
+        Resource = [
+          local.reservation_ci_lambda_role,
+          local.reservation_ci_event_role
+        ]
+      },
+      {
+        Sid    = "ReservationInlinePolicyWrite"
+        Effect = "Allow"
+
+        Action   = "iam:PutRolePolicy"
+        Resource = local.reservation_ci_lambda_role
+
+        Condition = {
+          ArnEquals = {
+            "iam:PermissionsBoundary" = aws_iam_policy.reservation_lambda_boundary.arn
+          }
+        }
+      },
+      {
+        Sid    = "ReservationInlinePolicyDelete"
+        Effect = "Allow"
+
+        Action   = "iam:DeleteRolePolicy"
+        Resource = local.reservation_ci_lambda_role
+      },
+      {
+        Sid    = "ReservationEventPolicyLifecycle"
+        Effect = "Allow"
+
+        Action = [
+          "iam:CreatePolicy",
+          "iam:DeletePolicy",
+          "iam:GetPolicy",
+          "iam:GetPolicyVersion",
+          "iam:ListPolicyVersions",
+          "iam:ListPolicyTags",
+          "iam:UntagPolicy"
+        ]
+
+        Resource = local.reservation_ci_event_policy
+      },
+      {
         Sid    = "ReservationRoleTags"
         Effect = "Allow"
 
