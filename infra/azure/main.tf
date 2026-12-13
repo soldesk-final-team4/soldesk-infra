@@ -43,6 +43,9 @@ resource "azurerm_subnet" "this" {
 
   default_outbound_access_enabled = false
 
+  # APP Subnet의 Key Vault 접근 설정
+  service_endpoints = each.key == "app" ? ["Microsoft.KeyVault"] : []
+
   # DB Subnet에만 MySQL Flexible Server 위임 설정
   dynamic "delegation" {
     for_each = each.key == "db" ? [1] : []

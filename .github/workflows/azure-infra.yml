@@ -83,6 +83,7 @@ jobs:
       TF_STATE_ACCOUNT: ${{ vars.AZURE_TF_STATE_ACCOUNT }}
       TF_VAR_mysql_server_name: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
       TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
+      TF_VAR_dr_identity_id: ${{ vars.AZURE_DR_IDENTITY_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,7 +105,7 @@ jobs:
               ;;
             *) echo "ERROR: Unknown operation."; exit 1 ;;
           esac
-          for key in ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID TF_STATE_ACCOUNT TF_VAR_mysql_server_name TF_VAR_mysql_admin_password; do
+          for key in ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID TF_STATE_ACCOUNT TF_VAR_mysql_server_name TF_VAR_mysql_admin_password TF_VAR_dr_identity_id; do
             if [[ -z "${!key:-}" ]]; then
               echo "ERROR: Missing configuration: $key"
               exit 1

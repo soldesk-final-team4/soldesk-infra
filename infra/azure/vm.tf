@@ -89,9 +89,18 @@ resource "azurerm_linux_virtual_machine" "dr_app" {
     product   = "rockylinux-x86_64"
     publisher = "resf"
   }
+
   # VM 보안 설정
   secure_boot_enabled = true
   vtpm_enabled        = true
+
+  # Key Vault 접근용 Managed Identity 
+  identity {
+    type = "UserAssigned"
+    identity_ids = [
+      var.dr_identity_id
+    ]
+  }
 
   # Azure 관리형 부팅 진단 설정
   boot_diagnostics {}
