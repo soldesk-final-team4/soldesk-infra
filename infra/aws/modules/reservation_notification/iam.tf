@@ -10,6 +10,8 @@ data "aws_caller_identity" "current" {}
 ###############################################################################
 
 resource "aws_iam_role" "notification" {
+  permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/SOL-Reservation-Lambda-Boundary"
+
   description = "Allows Lambda functions to call AWS services on your behalf."
   name        = "SOL-LAB-NotificationRole"
   path        = "/"
@@ -69,6 +71,8 @@ resource "aws_iam_role_policy" "notification_access" {
 ###############################################################################
 
 resource "aws_iam_role" "eventbridge_invoke" {
+  permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/SOL-Reservation-EventBridge-Boundary"
+
   name = "Amazon_EventBridge_Invoke_Lambda_1449499542"
   path = "/service-role/"
 
