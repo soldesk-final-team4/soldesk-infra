@@ -18,6 +18,11 @@ discovery:
           statistics: [Average]
         - name: StatusCheckFailed
           statistics: [Maximum]
+        # DB 대시보드의 네트워크 그래프용. 5분 합계(바이트)라서 쿼리에서 300으로 나눈다.
+        - name: NetworkIn
+          statistics: [Sum]
+        - name: NetworkOut
+          statistics: [Sum]
 
     - type: AWS/RDS
       regions: [{{ aws_region }}]
@@ -32,6 +37,15 @@ discovery:
         - name: FreeStorageSpace
           statistics: [Average]
         - name: FreeableMemory
+          statistics: [Average]
+        # DB 대시보드의 지연시간·IOPS 그래프용
+        - name: ReadLatency
+          statistics: [Average]
+        - name: WriteLatency
+          statistics: [Average]
+        - name: ReadIOPS
+          statistics: [Average]
+        - name: WriteIOPS
           statistics: [Average]
 
     - type: AWS/ApplicationELB

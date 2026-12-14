@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 
 import copy
@@ -301,153 +300,502 @@ WRITE_COUNT = {
 }
 
 
+# ---------------------------------------------------------------------
+# 실무형 DB 대시보드 (요약 -> 상태 이력 -> 복제 지연 -> 성능 -> 상세)
+#
+# 상태 코드 (상태 이력, 복제 타일): 정상 2 / 확인 불가 1 / 이상 0
+#   - 하나라도 이상이면 이상, 이상은 없고 하나라도 확인 불가면 확인 불가
+#   - 수집이 15분 넘게 끊기면(live() 필터) 시계열이 사라지므로 "확인 불가"로 채운다
+# 쓰기 담당 코드: RDS가 쓰기 가능이면 +1, EC2가 쓰기 가능이면 +2
+#   0 = 없음, 1 = RDS, 2 = EC2, 3 = 중복 쓰기 의심, -1 = 확인 불가
+# ---------------------------------------------------------------------
+
+OK_, UNK_, BAD_ = 2, 1, 0
+
+STATE3 = {
+    OK_: ("정상", "green"),
+    UNK_: ("확인 불가", "gray"),
+    BAD_: ("이상", "red")
+}
+
+REPL3 = {
+    OK_: ("정상", "green"),
+    UNK_: ("확인 불가", "gray"),
+    BAD_: ("끊김", "red")
+}
+
+WRITE_STATUS = {
+    -1: ("확인 불가", "gray"),
+    0: ("쓰기 불가", "red"),
+    1: ("정상", "green"),
+    2: ("정상", "green"),
+    3: ("중복 쓰기 의심", "red")
+}
+
+WRITE_OWNER = {
+    -1: ("확인 불가", "gray"),
+    0: ("없음", "red"),
+    1: ("RDS", "green"),
+    2: ("EC2", "orange"),
+    3: ("중복 쓰기 의심", "red")
+}
+
+LAG_KO = {-1: ("확인 불가", "gray")}
+
+ERROR_KO = {
+    -1: ("확인 불가", "gray"),
+    0: ("없음", "green")
+}
+
+# 쓰기 가능률 색: 99.9% 이상 초록, 90% 이상 주황, 그 미만 빨강
+AVAIL_STEPS = [
+    (None, "red"),
+    (90, "orange"),
+    (99.9, "green")
+]
+
+# EC2 복제본 Name 태그 (infra/aws/modules/mysql_replica/main.tf)
+REPLICA_EC2 = '{tag_Name=~".*MySQL-Replica-EC2"}'
+
+# YACE는 CloudWatch를 5분 단위로 읽는다. 1분 간격으로 조회해
+# 5분짜리 값이 스텝 사이에서 끊기지 않게 한다.
+STEP = "1m"
+
+
+def norm(name):
+    # 지표 값 1 -> 정상(2), -1 -> 확인 불가(1), 그 외 -> 이상(0)
+    # live()는 and 연산이라 괄호로 묶어야 == 보다 먼저 계산된다
+    v = f"({live(name)})"
+    return f"(2 * ({v} == bool 1) + ({v} == bool -1))"
+
+
+def one(name):
+    return f"(max({norm(name)}) or vector({UNK_}))"
+
+
+def worst(names):
+    parts = [
+        f'label_replace({norm(n)}, "c", "{i}", "", "")'
+        for i, n in enumerate(names)
+    ]
+
+    return f"(min({' or '.join(parts)}) or vector({UNK_}))"
+
+
+# 양쪽 writable 값이 모두 유효할 때만 계산. 하나라도 없으면 -1
+WRITER = (
+    f"(max((({live('rds_writable')}) >= 0) "
+    f"+ 2 * (({live('ec2_writable')}) >= 0)) or vector(-1))"
+)
+
+# 선택한 기간 중 쓰기 담당 DB가 1개 이상이었던 비율 (확인 불가 구간은 제외)
+AVAILABILITY = (
+    f"avg_over_time((max((({live('rds_writable')}) >= 0) "
+    f"+ (({live('ec2_writable')}) >= 0)) >= bool 1)"
+    f"[$__range:{STEP}]) * 100"
+)
+
+CRITICAL_ALERTS = (
+    'count(ALERTS{alertstate="firing",scope="aws-db-ha",'
+    'severity="critical"}) or vector(0)'
+)
+
+WARNING_ALERTS = (
+    'count(ALERTS{alertstate="firing",scope="aws-db-ha",'
+    'severity="warning"}) or vector(0)'
+)
+
+
+def tile(panel_id, title, expr, x, values, unit="none",
+         steps=None, description=""):
+    p = stat(
+        panel_id, title, expr, x, 0,
+        w=6, h=3, values=values, unit=unit,
+        steps=steps, description=description
+    )
+
+    p["fieldConfig"]["defaults"]["noValue"] = "확인 불가"
+    p["options"]["text"] = {"valueSize": 32}
+
+    return p
+
+
+def small_stat(panel_id, title, expr, x, y, w, values=None,
+               unit="none", steps=None, description=""):
+    p = stat(
+        panel_id, title, expr, x, y,
+        w=w, h=3, values=values, unit=unit,
+        steps=steps, description=description
+    )
+
+    p["fieldConfig"]["defaults"]["noValue"] = "확인 불가"
+
+    return p
+
+
+def availability_panel(panel_id, x, y):
+    p = stat(
+        panel_id, "쓰기 가능률 (선택한 기간)", AVAILABILITY,
+        x, y, w=6, h=6, unit="percent", steps=AVAIL_STEPS,
+        description=(
+            "선택한 기간 중 쓰기 가능한 DB가 1개 이상이던 비율. "
+            "수집이 끊겨 확인할 수 없던 구간은 계산에서 제외한다."
+        )
+    )
+
+    d = p["fieldConfig"]["defaults"]
+    d.pop("decimals")
+    d["noValue"] = "확인 불가"
+    p["options"]["text"] = {"valueSize": 44}
+
+    return p
+
+
+def timeline(panel_id, title, rows, x, y, w, h,
+             values, overrides=None, description=""):
+    targets = [
+        {
+            "refId": chr(65 + i),
+            "datasource": DATASOURCE,
+            "editorMode": "code",
+            "expr": expr,
+            "instant": False,
+            "range": True,
+            "interval": STEP,
+            "legendFormat": name
+        }
+        for i, (name, expr) in enumerate(rows)
+    ]
+
+    field_overrides = [
+        {
+            "matcher": {"id": "byName", "options": name},
+            "properties": [{
+                "id": "mappings",
+                "value": value_mapping(mapping)
+            }]
+        }
+        for name, mapping in (overrides or {}).items()
+    ]
+
+    return {
+        "id": panel_id,
+        "type": "state-timeline",
+        "title": title,
+        "description": description,
+        "datasource": DATASOURCE,
+        "gridPos": {"x": x, "y": y, "w": w, "h": h},
+        "targets": targets,
+        "fieldConfig": {
+            "defaults": {
+                "color": {"mode": "thresholds"},
+                "thresholds": thresholds(),
+                "mappings": value_mapping(values),
+                "custom": {
+                    "fillOpacity": 70,
+                    "lineWidth": 0
+                }
+            },
+            "overrides": field_overrides
+        },
+        "options": {
+            "mergeValues": True,
+            "showValue": "auto",
+            "alignValue": "center",
+            "rowHeight": 0.85,
+            "legend": {"showLegend": False},
+            "tooltip": {"mode": "single", "sort": "none"}
+        }
+    }
+
+
+def chart(panel_id, title, series, x, y, w, h, unit,
+          vmax=None, soft_max=None, line=None, line_color="orange",
+          by_threshold=None, description=""):
+    # series: [(expr, legend, fixed_color)]
+    # line: 점선으로 표시할 기준값
+    # by_threshold: 값에 따라 선 색을 바꿀 때의 단계
+    single = len(series) == 1
+
+    targets = [
+        {
+            "refId": chr(65 + i),
+            "datasource": DATASOURCE,
+            "editorMode": "code",
+            "expr": expr,
+            "instant": False,
+            "range": True,
+            "interval": STEP,
+            "legendFormat": legend
+        }
+        for i, (expr, legend, _) in enumerate(series)
+    ]
+
+    defaults = {
+        "unit": unit,
+        "min": 0,
+        "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12 if single else 0,
+            "showPoints": "never",
+            "spanNulls": False,
+            "gradientMode": "none",
+            "thresholdsStyle": {"mode": "off"}
+        }
+    }
+
+    if vmax is not None:
+        defaults["max"] = vmax
+
+    if soft_max is not None:
+        defaults["custom"]["axisSoftMax"] = soft_max
+
+    overrides = []
+
+    if by_threshold:
+        defaults["color"] = {"mode": "thresholds"}
+        defaults["thresholds"] = thresholds(by_threshold)
+        defaults["custom"]["gradientMode"] = "scheme"
+        defaults["custom"]["thresholdsStyle"] = {"mode": "dashed"}
+    elif single:
+        # 범례가 {{label}} 템플릿이라 이름으로 override를 걸 수 없다
+        defaults["color"] = {
+            "mode": "fixed",
+            "fixedColor": series[0][2]
+        }
+    else:
+        defaults["color"] = {"mode": "palette-classic"}
+
+        for _, legend, color in series:
+            overrides.append({
+                "matcher": {"id": "byName", "options": legend},
+                "properties": [{
+                    "id": "color",
+                    "value": {"mode": "fixed", "fixedColor": color}
+                }]
+            })
+
+    if line is not None and not by_threshold:
+        defaults["thresholds"] = thresholds([
+            (None, "green"),
+            (line, line_color)
+        ])
+        defaults["custom"]["thresholdsStyle"] = {"mode": "dashed"}
+
+    return {
+        "id": panel_id,
+        "type": "timeseries",
+        "title": title,
+        "description": description,
+        "datasource": DATASOURCE,
+        "gridPos": {"x": x, "y": y, "w": w, "h": h},
+        "targets": targets,
+        "fieldConfig": {
+            "defaults": defaults,
+            "overrides": overrides
+        },
+        "options": {
+            "legend": {
+                "showLegend": True,
+                "displayMode": "list",
+                "placement": "bottom",
+                "calcs": ["lastNotNull"]
+            },
+            "tooltip": {"mode": "multi", "sort": "none"}
+        }
+    }
+
+
+def section(panel_id, title, y, panels=None):
+    r = row(panel_id, title, y)
+
+    if panels is not None:
+        r["collapsed"] = True
+        r["panels"] = panels
+
+    return r
+
+
 def build_db_dashboard():
-    panels = [
-        row(1, "01. Database Status", 0),
+    rds = "aws_rds_{}_average"
+    rds_legend = "{{dimension_DBInstanceIdentifier}}"
 
-        stat(
-            2, "RDS Instance Status",
-            live("rds_status_code"),
-            0, 1, values=RDS_STATUS
+    summary = [
+        tile(
+            1, "쓰기 상태", WRITER, 0, WRITE_STATUS,
+            description="쓰기 가능한 DB가 정확히 1개일 때 정상"
         ),
-
-        stat(
-            3, "RDS SQL Connection",
-            live("rds_sql_healthy"),
-            8, 1, values=CONNECTED
+        tile(
+            2, "쓰기 담당 DB", WRITER, 6, WRITE_OWNER,
+            description="지금 쓰기를 받는 DB. EC2는 장애 전환 상태"
         ),
-
-        stat(
-            4, "RDS Write Mode",
-            live("rds_writable"),
-            16, 1, values=WRITABLE
+        tile(
+            3, "복제",
+            worst([
+                "replication_channel",
+                "replication_io_healthy",
+                "replication_sql_healthy"
+            ]),
+            12, REPL3,
+            description="복제 채널, IO 스레드, SQL 스레드가 모두 정상일 때 정상"
         ),
-
-        stat(
-            5, "EC2 MySQL Container",
-            live("ec2_container_running"),
-            0, 5, values=CONTAINER
-        ),
-
-        stat(
-            6, "EC2 MySQL Connection",
-            live("ec2_sql_healthy"),
-            8, 5, values=CONNECTED
-        ),
-
-        stat(
-            7, "EC2 Write Mode",
-            live("ec2_writable"),
-            16, 5, values=WRITABLE
-        ),
-
-        row(8, "02. CDC Replication", 9),
-
-        stat(
-            9, "Replication Direction",
-            live("replication_direction"),
-            0, 10, w=12, values=DIRECTION
-        ),
-
-        stat(
-            10, "Replication Channel",
-            live("replication_channel"),
-            12, 10, w=12, values=CHANNEL
-        ),
-
-        stat(
-            11, "Replica IO Thread",
-            live("replication_io_healthy"),
-            0, 14, values=HEALTH
-        ),
-
-        stat(
-            12, "Replica SQL Thread",
-            live("replication_sql_healthy"),
-            8, 14, values=HEALTH
-        ),
-
-        stat(
-            13, "Replication Lag",
+        tile(
+            4, "복제 지연",
             live("replication_lag_seconds"),
-            16, 14, values=LAG,
-            unit="s", steps=LAG_STEPS
-        ),
-
-        stat(
-            14, "Replication IO Error",
-            live("replication_io_error"),
-            0, 18, w=12,
-            values=ERROR,
-            steps=ERROR_STEPS
-        ),
-
-        stat(
-            15, "Replication SQL Error",
-            live("replication_sql_error"),
-            12, 18, w=12,
-            values=ERROR,
-            steps=ERROR_STEPS
-        ),
-
-        row(16, "03. Replication History", 22),
-
-        timeseries(
-            17, "Replication Lag History",
-            f"({live('replication_lag_seconds')}) >= 0",
-            0, 23
-        ),
-
-        row(18, "04. Monitoring Health", 31),
-
-        stat(
-            19, "Collector Freshness",
-            AGE,
-            0, 32, w=12,
-            unit="s",
-            steps=AGE_STEPS
-        ),
-
-        stat(
-            20, "Database Write Safety",
-            write_count,
-            12, 32, w=12,
-            values=WRITE_COUNT,
-            description=(
-                "Reported writable DB count. "
-                "Maximum statistics can overlap "
-                "during failover transitions."
-            )
-        ),
-
-        row(21, "05. Database Alerts", 36),
-
-        stat(
-            22,
-            "Critical DB Alerts",
-            'count(ALERTS{alertstate="firing",scope="aws-db-ha",severity="critical"}) or vector(0)',
-            0, 37,
-            w=12,
-            steps=[
-                (None, "gray"),
-                (0, "green"),
-                (1, "red")
-            ]
-        ),
-
-        stat(
-            23,
-            "Warning DB Alerts",
-            'count(ALERTS{alertstate="firing",scope="aws-db-ha",severity="warning"}) or vector(0)',
-            12, 37,
-            w=12,
-            steps=[
-                (None, "gray"),
-                (0, "green"),
-                (1, "orange")
-            ]
+            18, LAG_KO, unit="suffix:초", steps=LAG_STEPS,
+            description="5초 이상 주황, 30초 이상 빨강"
         )
     ]
+
+    history = timeline(
+        5, "상태 이력",
+        [
+            ("RDS", worst(["rds_status_code", "rds_sql_healthy"])),
+            ("EC2 MySQL", worst([
+                "ec2_container_running", "ec2_sql_healthy"
+            ])),
+            ("복제", worst([
+                "replication_channel",
+                "replication_io_healthy",
+                "replication_sql_healthy"
+            ])),
+            ("쓰기 담당", WRITER)
+        ],
+        0, 3, 24, 6,
+        values=STATE3,
+        overrides={"복제": REPL3, "쓰기 담당": WRITE_OWNER},
+        description=(
+            "RDS: 인스턴스 상태 + SQL 접속, EC2 MySQL: 컨테이너 + SQL 접속, "
+            "복제: 채널 + IO/SQL 스레드. 수집이 끊긴 구간은 확인 불가."
+        )
+    )
+
+    lag = chart(
+        6, "복제 지연",
+        [(
+            f"({live('replication_lag_seconds')}) >= 0",
+            "복제 지연", None
+        )],
+        0, 9, 18, 6, "suffix:초",
+        soft_max=10, by_threshold=[
+            (None, "green"), (5, "orange"), (30, "red")
+        ]
+    )
+
+    rds_perf = [
+        chart(
+            9, "CPU 사용률",
+            [(rds.format("cpuutilization"), rds_legend, "blue")],
+            0, 16, 8, 5, "percent", vmax=100,
+            line=80
+        ),
+        chart(
+            10, "연결 수",
+            [(rds.format("database_connections"), rds_legend, "blue")],
+            8, 16, 8, 5, "none"
+        ),
+        chart(
+            11, "읽기 · 쓰기 지연",
+            [
+                (rds.format("read_latency"), "읽기", "blue"),
+                (rds.format("write_latency"), "쓰기", "purple")
+            ],
+            16, 16, 8, 5, "s"
+        ),
+        chart(
+            12, "읽기 · 쓰기 IOPS",
+            [
+                (rds.format("read_iops"), "읽기", "blue"),
+                (rds.format("write_iops"), "쓰기", "purple")
+            ],
+            0, 21, 8, 5, "iops"
+        ),
+        chart(
+            13, "여유 메모리",
+            [(rds.format("freeable_memory"), rds_legend, "blue")],
+            8, 21, 8, 5, "bytes"
+        ),
+        chart(
+            14, "남은 저장공간",
+            [(rds.format("free_storage_space"), rds_legend, "blue")],
+            16, 21, 8, 5, "bytes"
+        )
+    ]
+
+    ec2_perf = [
+        chart(
+            16, "CPU 사용률",
+            [(
+                "aws_ec2_cpuutilization_average" + REPLICA_EC2,
+                "{{tag_Name}}", "blue"
+            )],
+            0, 27, 12, 5, "percent", vmax=100,
+            line=80
+        ),
+        chart(
+            17, "네트워크 수신 · 송신",
+            [
+                (
+                    "aws_ec2_network_in_sum" + REPLICA_EC2 + " / 300",
+                    "수신", "blue"
+                ),
+                (
+                    "aws_ec2_network_out_sum" + REPLICA_EC2 + " / 300",
+                    "송신", "purple"
+                )
+            ],
+            12, 27, 12, 5, "Bps"
+        )
+    ]
+
+    detail = [
+        timeline(
+            19, "구성 요소별 상태",
+            [
+                ("RDS 인스턴스", one("rds_status_code")),
+                ("RDS SQL 접속", one("rds_sql_healthy")),
+                ("EC2 컨테이너", one("ec2_container_running")),
+                ("EC2 SQL 접속", one("ec2_sql_healthy")),
+                ("복제 채널", one("replication_channel")),
+                ("복제 IO 스레드", one("replication_io_healthy")),
+                ("복제 SQL 스레드", one("replication_sql_healthy"))
+            ],
+            0, 33, 24, 8,
+            values=STATE3
+        ),
+        small_stat(
+            20, "마지막 수집 후 경과", AGE, 0, 41, 6,
+            unit="s", steps=AGE_STEPS,
+            description="5분 안팎이 정상. 15분을 넘으면 위 화면은 확인 불가로 바뀐다."
+        ),
+        small_stat(
+            21, "위험 알림 (DB)", CRITICAL_ALERTS, 6, 41, 6,
+            steps=[(None, "gray"), (0, "green"), (1, "red")]
+        ),
+        small_stat(
+            22, "경고 알림 (DB)", WARNING_ALERTS, 12, 41, 6,
+            steps=[(None, "gray"), (0, "green"), (1, "orange")]
+        ),
+        small_stat(
+            23, "복제 IO 오류", live("replication_io_error"),
+            18, 41, 3, values=ERROR_KO, steps=ERROR_STEPS
+        ),
+        small_stat(
+            24, "복제 SQL 오류", live("replication_sql_error"),
+            21, 41, 3, values=ERROR_KO, steps=ERROR_STEPS
+        )
+    ]
+
+    panels = (
+        summary
+        + [history, lag, availability_panel(7, 18, 9)]
+        + [section(8, "RDS 성능", 15)]
+        + rds_perf
+        + [section(15, "EC2 MySQL 복제본", 26)]
+        + ec2_perf
+        + [section(18, "상세 보기", 32, detail)]
+    )
 
     # 이미 DB dashboard 파일이 존재한다면 UID 유지
     uid = "sol-database-ha"
@@ -472,11 +820,21 @@ def build_db_dashboard():
         "schemaVersion": 39,
         "version": 1,
         "editable": False,
-        "refresh": "30s",
+        "graphTooltip": 1,
+        "refresh": "1m",
         "time": {
-            "from": "now-1h",
+            "from": "now-3h",
             "to": "now"
         },
+        "links": [{
+            "type": "link",
+            "title": "서비스 현황",
+            "url": "/d/sol-aws-overview",
+            "icon": "dashboard",
+            "targetBlank": False,
+            "includeVars": False,
+            "keepTime": True
+        }],
         "templating": {
             "list": []
         },
