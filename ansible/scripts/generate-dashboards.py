@@ -359,7 +359,9 @@ def timeline(panel_id, title, rows, x, y, w, h,
         "targets": targets,
         "fieldConfig": {
             "defaults": {
-                "color": {"mode": "thresholds"},
+                # thresholds 색상 모드에서는 상태 타임라인이 값 매핑을 무시하고
+                # "-∞+" 같은 임계값 구간 이름을 그린다. 고정색 + 매핑으로 둔다.
+                "color": {"mode": "fixed", "fixedColor": "gray"},
                 "thresholds": thresholds(),
                 "mappings": value_mapping(values),
                 "custom": {
