@@ -36,8 +36,8 @@ check_schema() { :; }
 review_digest() { echo "$DIGEST"; }
 rds_mysql() {
     case "$*" in
-        *"000466' FROM 545 LIMIT 4;"*) echo "$OLD_EVENTS" ;;
-        *"000467' FROM 4 LIMIT 4;"*) echo "$NEW_EVENTS" ;;
+        *"000466' FROM 545 LIMIT 129;"*|*"000130' FROM 158 LIMIT 129;"*) echo "$OLD_EVENTS" ;;
+        *"000467' FROM 4 LIMIT 129;"*) echo "$NEW_EVENTS" ;;
         *) exit 1 ;;
     esac
 }
@@ -55,7 +55,58 @@ LOG_FILE=ec2-baseline; LOG_POS=1234
     def test_rotation_only_with_unchanged_digest(self):
         result = self.run_evidence(file=self.new, pos='158')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('metadata-only', result.stdout)
+        self.assertIn('Verified binlog interval', result.stdout)
+
+    @staticmethod
+    def heartbeat(file, pos=158):
+        # Observed RDS transaction shape, synthetic timestamp and transaction ID.
+        parts = [(79, 'Anonymous_Gtid', "SET @@SESSION.GTID_NEXT= 'ANONYMOUS'"),
+                 (84, 'Query', 'BEGIN'),
+                 (193, 'Query', 'use `mysql`; INSERT INTO mysql.rds_heartbeat2(id, value) '
+                                'values (1,1797135973591) ON DUPLICATE KEY UPDATE value = 1797135973591'),
+                 (31, 'Xid', 'COMMIT /* xid=123 */')]
+        events = []
+        for length, kind, info in parts:
+            events.append(f'{file}\t{pos}\t{kind}\t18\t{pos + length}\t{info}')
+            pos += length
+        return '\n'.join(events)
+
+    def test_heartbeat_same_file_and_across_rotation(self):
+        beat = self.heartbeat(self.old, 545)
+        same = self.run_evidence(old_events=beat, pos='932')
+        self.assertEqual(same.returncode, 0, same.stderr)
+        rotated = self.run_evidence(file=self.new, pos='545',
+            old_events=beat + '\n' + self.rotate.replace('545', '932').replace('602', '989'),
+            new_events=self.header + '\n' + self.heartbeat(self.new))
+        self.assertEqual(rotated.returncode, 0, rotated.stderr)
+
+    def test_reported_same_file_158_to_545(self):
+        file = 'mysql-bin-changelog.000130'
+        marker = f'123-1 uuid {file} 158 {self.digest} {self.proof}'
+        events = self.heartbeat(file)
+        checked = self.run_evidence(marker=marker, run_id='123-1', file=file, old_events=events)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        blocked = self.run_evidence(marker=marker, run_id='123-1', file=file,
+                                    old_events=events.replace('mysql.rds_heartbeat2', 'mysql.other'))
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertNotIn('mysql.other', blocked.stderr + blocked.stdout)
+
+    def test_no_partial_or_lookalike_heartbeat(self):
+        beat = self.heartbeat(self.old, 545)
+        for invalid in (beat.rsplit('\n', 1)[0], beat.replace('BEGIN', 'COMMIT'),
+                        beat.replace('mysql.rds_heartbeat2', 'soldining.rds_heartbeat2'),
+                        beat.replace('heartbeat2', 'heartbeat3'), beat.replace('(1,', '(2,'),
+                        beat.replace('value = 179', 'value = 178'),
+                        beat.replace('1797135973591)', '1797135973591); DELETE FROM soldining.menus'),
+                        beat.replace('Xid\t18', 'Xid\t19'), beat.replace('Xid', 'Query'),
+                        beat.replace('Anonymous_Gtid', 'Gtid'), beat.replace('xid=123', 'xid=PRIVATE'),
+                        beat.replace('\t624\tQuery', '\t625\tQuery')):
+            with self.subTest(events=invalid):
+                result = self.run_evidence(old_events=invalid, pos='932')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('PRIVATE', result.stdout + result.stderr)
+        for fields in [dict(pos='931'), dict(pos='933'), dict(pos='932', digest='d' * 64)]:
+            self.assertNotEqual(self.run_evidence(old_events=beat, **fields).returncode, 0)
 
     def test_status_samples_legacy_review_without_showing_sql(self):
         # Use the reported interval and synthetic events, not actual RDS contents.

@@ -85,12 +85,21 @@ resource "azurerm_application_gateway" "dr" {
   }
 
   # ----------------------------------------
-  # 03-4. Frontend Port
+  # 03-4. Frontend Port (HTTP)
   # ----------------------------------------
   # 외부 사용자의 HTTP 요청을 수신할 포트
   frontend_port {
     name = local.dr_frontend_port
     port = 80
+  }
+
+  # ----------------------------------------
+  # 03-4-1. Frontend Port (HTTPS)
+  # ----------------------------------------
+  # 외부 사용자의 HTTP 요청 수신
+  frontend_port {
+    name = var.dr_https_frontend_port_name
+    port = 443
   }
 
   # ----------------------------------------
@@ -124,6 +133,16 @@ resource "azurerm_application_gateway" "dr" {
   }
 
   # ----------------------------------------
+  # 03-6-1. SSL/TLS Certificate - 신규
+  # ----------------------------------------
+  # Let's Encrypt에서 발급받은 PFX 인증서
+  ssl_certificate {
+    name     = "SOL-DR-TLS-CERT"
+    data     = filebase64(var.dr_tls_pfx_path)
+    password = var.dr_tls_pfx_password
+  }
+
+  # ----------------------------------------
   # 03-7. HTTP Listener
   # ----------------------------------------
   # 외부 사용자의 HTTP 요청 수신
@@ -133,6 +152,47 @@ resource "azurerm_application_gateway" "dr" {
 
     frontend_ip_configuration_name = local.dr_frontend_ip
     frontend_port_name             = local.dr_frontend_port
+  }
+  # ----------------------------------------
+  # 03-7-1. HTTPS Listener - 신규
+  # ----------------------------------------
+  # 운영 및 상태 검사 도메인의 HTTPS 요청 수신
+  http_listener {
+    name     = "dr-https-listener"
+    protocol = "Https"
+
+    frontend_ip_configuration_name = local.dr_frontend_ip
+    frontend_port_name             = var.dr_https_frontend_port_name
+
+    ssl_certificate_name = "SOL-DR-TLS-CERT"
+
+    host_names = [
+      "soldeskdj.store",
+      "azure-health.soldeskdj.store"
+    ]
+
+    require_sni = var.dr_https_require_sni
+  }
+
+  # ----------------------------------------
+  # 03-7-1. HTTPS Listener - 
+  # ----------------------------------------
+  # 운영 및 상태 검사 도메인의 HTTPS 요청 수신
+  http_listener {
+    name     = "dr-https-listener"
+    protocol = "Https"
+
+    frontend_ip_configuration_name = local.dr_frontend_ip
+    frontend_port_name             = var.dr_https_frontend_port_name
+
+    ssl_certificate_name = "SOL-DR-TLS-CERT"
+
+    host_names = [
+      "soldeskdj.store",
+      "azure-health.soldeskdj.store"
+    ]
+
+    require_sni = var.dr_https_require_sni
   }
 
   # ----------------------------------------
@@ -145,6 +205,20 @@ resource "azurerm_application_gateway" "dr" {
     priority  = 100
 
     http_listener_name         = local.dr_listener
+    backend_address_pool_name  = local.dr_backend_pool
+    backend_http_settings_name = local.dr_backend_settings
+  }
+
+  # ----------------------------------------
+  # 03-8-1. HTTPS Routing Rule - 신규
+  # ----------------------------------------
+  # HTTPS 요청을 기존 APP VM으로 전달
+  request_routing_rule {
+    name      = "dr-https-rule"
+    rule_type = "Basic"
+    priority  = 200
+
+    http_listener_name         = "dr-https-listener"
     backend_address_pool_name  = local.dr_backend_pool
     backend_http_settings_name = local.dr_backend_settings
   }

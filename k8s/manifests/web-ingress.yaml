@@ -29,3 +29,22 @@ spec:
                 name: sol-web
                 port:
                   number: 80
+
+    - host: aws-health.soldeskdj.store
+      http:
+        paths:
+          - path: /api/health
+            pathType: Exact
+            backend:
+              service:
+                name: sol-web
+                port:
+                  number: 80
+
+          - path: /api/ready
+            pathType: Exact
+            backend:
+              service:
+                name: sol-web
+                port:
+                  number: 80

@@ -134,6 +134,13 @@ if [[ "$MODE" == status ]]; then
     echo '===== RDS ====='
     rds_mysql -e 'SELECT @@version,@@server_uuid,@@server_id,@@read_only,@@super_read_only,@@log_bin; SHOW BINARY LOG STATUS;'
     show_status "$(rds_mysql -e 'SHOW REPLICA STATUS\G')"
+    # One machine-readable line for the job summary. Never print a DSN or credential here.
+    ec2_patch=$(local_val 'SELECT VERSION();' | grep -oE '^8\.4\.[0-9]+') || ec2_patch=unknown
+    rds_patch=$(rds_val 'SELECT VERSION();' | grep -oE '^8\.4\.[0-9]+') || rds_patch=unknown
+    echo "MySQL patches: EC2=$ec2_patch RDS=$rds_patch"
+    if [[ "$ec2_patch" == unknown || "$rds_patch" != "$ec2_patch" ]]; then
+        echo 'Failback blocked: verify MySQL patches before review.'
+    fi
     review_diagnostics
     exit 0
 fi
@@ -143,7 +150,8 @@ fi
 EC2_VER=$(local_val 'SELECT VERSION();')
 RDS_VER=$(rds_val 'SELECT VERSION();')
 [[ "$EC2_VER" =~ ^8\.4\.[0-9]+ && "$RDS_VER" =~ ^8\.4\.[0-9]+ ]] || fail 'Both databases must use MySQL 8.4.'
-[[ "$(grep -oE '^8\.4\.[0-9]+' <<< "$EC2_VER")" == "$(grep -oE '^8\.4\.[0-9]+' <<< "$RDS_VER")" ]] || fail "Patch version mismatch: EC2=$EC2_VER RDS=$RDS_VER. Do not downgrade a live DB."
+[[ "$(grep -oE '^8\.4\.[0-9]+' <<< "$EC2_VER")" == "$(grep -oE '^8\.4\.[0-9]+' <<< "$RDS_VER")" ]] ||
+    fail "Patch version mismatch: EC2=$EC2_VER RDS=$RDS_VER. Keep EC2 primary, check the upgrade path for the isolated RDS, then run a fresh review. Do not downgrade a live DB."
 [[ "$(local_val 'SELECT @@log_bin,@@binlog_format;')" == $'1\tROW' && "$(rds_val 'SELECT @@log_bin,@@binlog_format;')" == $'1\tROW' ]] || fail 'Both servers need ROW binlogs.'
 wait_ro() {
     local expected=$1 i
@@ -378,24 +386,21 @@ print(digest.hexdigest())'
 }
 
 # A change of file/offset alone is inconclusive. From the reviewed offset
-# through the *exact* new EOF, accept only a contiguous chain of MySQL rotations.
-# Each closed file must name its immediate successor. A query, row, GTID, gap,
-# missing file, server error or unknown event invalidates the review.
+# through the exact new EOF, allow only rotations and complete, narrowly
+# identified RDS heartbeat transactions. The soldining digest is still required.
 verify_log_interval() {
     local src=$1 start=$2 dst=$3 end=$4 prefix suffix number last next_file next_num from
     [[ "$src" =~ ^([a-zA-Z0-9._-]+)[.]([0-9]{6,10})$ ]] || fail 'Invalid reviewed binlog file.'
     prefix=${BASH_REMATCH[1]} suffix=${BASH_REMATCH[2]}
     [[ "$start" =~ ^[1-9][0-9]{0,9}$ && "$end" =~ ^[1-9][0-9]{0,9}$ &&
        "$start" -ge 4 && "$end" -ge 4 ]] || fail 'Invalid review positions.'
-    if [[ "$src" == "$dst" ]]; then
-        [[ "$start" == "$end" ]] || fail 'Old RDS position changed within the reviewed file. Run status to inspect events and reconcile before a new review.'
-        return 0
-    fi
+    if [[ "$src:$start" == "$dst:$end" ]]; then return 0; fi
     [[ "${dst%.*}" == "$prefix" && "${dst##*.}" =~ ^[0-9]{6,10}$ ]] ||
         fail 'Unexpected RDS binlog series. Review again.'
     number=$((10#$suffix))
     last=$((10#${dst##*.}))
-    (( last > number && last - number <= 32 )) || fail 'Invalid or excessive binlog interval. Review again.'
+    (( last - number <= 32 && (last > number || (last == number && end > start)) )) ||
+        fail 'Invalid or excessive binlog interval. Review again.'
     from=$start
     while :; do
         next_file=''
@@ -406,15 +411,34 @@ verify_log_interval() {
             [[ "$src" == "$dst" ]] || fail 'Unexpected binlog sequence.'
         fi
         # Batch output escapes tabs/newlines in Info. Do not print SQL/payloads.
-        # LIMIT 4 includes one unexpected row beyond the longest allowed sequence.
-        if ! rds_mysql --quick -N -B -e "SHOW BINLOG EVENTS IN '$src' FROM $from LIMIT 4;" |
+        # Read one sentinel beyond the bound. A truncated interval cannot pass.
+        if ! rds_mysql --quick -N -B -e "SHOW BINLOG EVENTS IN '$src' FROM $from LIMIT 129;" |
           awk -F '\t' -v file="$src" -v pos="$from" -v target="$next_file" -v last="$end" '
+            function heartbeat(query, stamp) {
+                stamp=query
+                sub(/^use `mysql`; INSERT INTO mysql[.]rds_heartbeat2[(]id, value[)] values [(]1,/, "", stamp)
+                sub(/[)].*$/, "", stamp)
+                return length(stamp)==13 && stamp ~ /^[0-9]+$/ &&
+                    query == ("use `mysql`; INSERT INTO mysql.rds_heartbeat2(id, value) values (1," stamp ") ON DUPLICATE KEY UPDATE value = " stamp)
+            }
             BEGIN { header = (pos == 4) ? 2 : 0 }
-            NF != 6 || $1 != file || $2 != pos || $5 !~ /^[0-9]+$/ || $5+0 <= pos+0 { bad=1; exit }
+            NR>128 || rotated || NF!=6 || $1!=file || $2!~/^[0-9]+$/ || $2!=pos ||
+                $5!~/^[0-9]+$/ || $5+0<=pos+0 { bad=1; exit }
             {
+                ok=0
                 if (NR == 1 && header) ok=($3 == "Format_desc")
                 else if (NR == 2 && header) ok=($3 == "Previous_gtids")
-                else ok=(target != "" && NR == header+1 && $3 == "Rotate" && $6 == target ";pos=4")
+                else if (!step && $3=="Rotate") {
+                    rotated=ok=(target!="" && $6==target ";pos=4")
+                } else if (!step && $3=="Anonymous_Gtid") {
+                    ok=($4~/^[1-9][0-9]*$/ && $6=="SET @@SESSION.GTID_NEXT= \047ANONYMOUS\047")
+                    sid=$4; step=1
+                } else if (step && $4==sid) {
+                    if (step==1) ok=($3=="Query" && $6=="BEGIN")
+                    if (step==2) ok=($3=="Query" && heartbeat($6))
+                    if (step==3) ok=($3=="Xid" && $6~/^COMMIT \/\* xid=[0-9]+ \*\/$/)
+                    step=(step+1)%4
+                }
                 if (!ok) {
                     if ($3 ~ /^[A-Za-z0-9_]+$/ && $2 ~ /^[0-9]+$/)
                         print "Unexpected binlog event at " file ":" $2, $3 > "/dev/stderr"
@@ -422,14 +446,14 @@ verify_log_interval() {
                 }
                 pos=$5
             }
-            END {exit (bad || NR != header+(target != "") || (target == "" && pos != last))}'; then
-            fail "Cannot prove rotation only from $src:$from. Run status. Inspect old RDS writes or missing logs before a new review."
+            END {exit (bad || step || !NR || NR<header || (target!="" ? !rotated : pos!=last))}'; then
+            fail "Unverified binlog interval from $src:$from. Inspect RDS writes or missing logs before a new review."
         fi
         [[ -n "$next_file" ]] || break
         src=$next_file from=4
         number=$((number+1))
     done
-    echo 'Verified metadata-only binlog rotation.'
+    echo 'Verified binlog interval: only rotations or complete RDS heartbeats.'
 }
 
 # Keep these local: seed uses LOG_FILE/LOG_POS for the EC2 source.

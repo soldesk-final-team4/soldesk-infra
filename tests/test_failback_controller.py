@@ -47,7 +47,11 @@ JSON
         echo "${BASH_REMATCH[1]}" >> "$TRACE"
         echo "${BASH_REMATCH[1]}" ;;
     ssm:get-command-invocation)
-        if [[ "$4" == "${BREAK_AT:-}" || ( "$4" == confirm-ro && "${RO_ERROR:-}" == yes ) ]]; then
+        if [[ "$4" == status ]]; then
+            echo '{"Status":"Success","ResponseCode":0,"StandardOutputContent":"MySQL patches: EC2=8.4.13 RDS=8.4.11\nFailback blocked: verify MySQL patches before review.\nDo not publish raw logs"}'
+        elif [[ "$4" == snapshot-check && "${BREAK_AT:-}" == patch-mismatch ]]; then
+            echo '{"Status":"Failed","ResponseCode":1,"StandardErrorContent":"ERROR: Patch version mismatch: EC2=8.4.13 RDS=8.4.11. Do not publish raw logs."}'
+        elif [[ "$4" == "${BREAK_AT:-}" || ( "$4" == confirm-ro && "${RO_ERROR:-}" == yes ) ]]; then
             echo '{"Status":"Failed","ResponseCode":1,"StandardErrorContent":"simulated failure"}'
         else
             echo '{"Status":"Success","ResponseCode":0,"StandardOutputContent":"OK"}'
@@ -126,6 +130,38 @@ class ControllerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('review', self.events())
         self.assertNotIn('ro-0', self.events())
+
+    def test_status_summary_includes_patch_versions_and_hides_secret_arn(self):
+        summary = self.trace.with_suffix('.md')
+        p = self.invoke('status', RDS_DATA_REVIEWED='false', GITHUB_STEP_SUMMARY=str(summary))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.events(), ['status'])
+        self.assertNotIn('ec2-app', p.stdout)
+        self.assertIn('State: EC2_PRIMARY', summary.read_text())
+        self.assertIn('MySQL patches: EC2=8.4.13 RDS=8.4.11', summary.read_text())
+        self.assertIn('Failback blocked', summary.read_text())
+        self.assertNotIn('Do not publish', summary.read_text())
+
+    def test_automatic_review_mismatch_no_replacement_or_snapshot(self):
+        summary = self.trace.with_suffix('.md')
+        result = self.invoke('review', AUTO_SOURCE_RUN_ID='10-1', GITHUB_EVENT_NAME='workflow_run',
+                             APPROVED_RUN_ID='', CONFIRM_FAILBACK='', RDS_DATA_REVIEWED='false',
+                             BREAK_AT='patch-mismatch', GITHUB_STEP_SUMMARY=str(summary))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.events(), ['disarm', 'guard', 'ro-1', 'snapshot-check'])
+        self.assertIn('EC2 8.4.13, RDS 8.4.11', summary.read_text())
+        self.assertNotIn('Do not publish', summary.read_text())
+
+    def test_automatic_review_requires_current_promotion(self):
+        opts = dict(GITHUB_EVENT_NAME='workflow_run', APPROVED_RUN_ID='', CONFIRM_FAILBACK='',
+                    RDS_DATA_REVIEWED='false')
+        stale = self.invoke('review', AUTO_SOURCE_RUN_ID='9-1', **opts)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertEqual(self.events(), [])
+        current = self.invoke('review', AUTO_SOURCE_RUN_ID='10-1', **opts)
+        self.assertEqual(current.returncode, 0, current.stderr)
+        self.assertEqual(self.events()[-1], 'review')
+        self.assertNotIn('seed', self.events())
 
     def test_no_snapshot_if_fence_check_fails(self):
         result = self.invoke('review', APPROVED_RUN_ID='', CONFIRM_FAILBACK='',

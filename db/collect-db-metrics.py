@@ -17,6 +17,7 @@ NAMES = ('RdsStatusCode', 'RdsSqlHealthy', 'RdsWritable', 'Ec2ContainerRunning',
          'ReplicationIoError', 'ReplicationSqlError')
 READ_ONLY_QUERY = 'SELECT @@read_only, @@super_read_only;'
 REPLICA_QUERY = r'SHOW REPLICA STATUS\G'
+TRANSPORT_ERRORS = (2002, 2003, 2013, 2055)  # also checked by promote-replica.sh
 
 
 def run(args, data=None, timeout=15):
@@ -38,6 +39,49 @@ def decoded(value):
         return json.loads(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def mysql_probe(args, cnf):
+    """Return the result and a numeric MySQL errno. Never log stderr or cnf."""
+    try:
+        p = subprocess.run(args, input=cnf, capture_output=True, text=True, timeout=12, check=False)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return None, -1
+    if p.returncode == 0:
+        return p.stdout.strip(), 0
+    errors = re.findall(r'^ERROR ([0-9]{4,5}) \([0-9A-Z]{5}\):', p.stderr, re.MULTILINE)
+    return None, int(errors[0]) if p.returncode == 1 and len(errors) == 1 else -1
+
+
+def rds_quarantined(db):
+    """1 = known quarantine only, 0 = normal only, -1 = unknown/transitioning."""
+    quarantine = os.environ.get('RDS_QUARANTINE_SG', '')
+    normal = os.environ.get('RDS_NORMAL_SG', '')
+    groups = db.get('VpcSecurityGroups')
+    endpoint = db.get('Endpoint')
+    if (not quarantine or not normal or normal == quarantine or
+            db.get('DBInstanceIdentifier') != os.environ['RDS_ID'] or
+            not isinstance(endpoint, dict) or endpoint.get('Address') != os.environ['RDS_HOST'] or
+            endpoint.get('Port') != 3306 or db.get('PendingModifiedValues') != {} or
+            not isinstance(groups, list) or len(groups) != 1 or
+            not isinstance(groups[0], dict) or groups[0].get('Status') != 'active'):
+        return -1
+    return {normal: 0, quarantine: 1}.get(groups[0].get('VpcSecurityGroupId'), -1)
+
+
+def expected_replica(fields, read_only):
+    """Bind the candidate to the same standby and source as promotion preflight."""
+    if not fields or read_only != '1\t1' or (BASE / 'promotion-started').exists():
+        return False
+    try:
+        uuid = (BASE / 'replication-complete').read_text().strip()
+    except (OSError, UnicodeError):
+        return False
+    return bool(uuid and fields.get('Source_UUID') == uuid and
+                fields.get('Source_Host') == os.environ['RDS_HOST'] and
+                fields.get('Source_Port') == '3306' and
+                fields.get('Source_User') == 'soldining_repl' and
+                fields.get('Replicate_Wild_Do_Table') == 'soldining.%')
 
 
 def writable(line):
@@ -88,9 +132,7 @@ def replication(m, fields):
         ('ReplicationSqlHealthy', 'Replica_SQL_Running', 'Last_SQL_Errno'),
     ):
         status, errno = fields.get(field), number(fields.get(error_field))
-        m[metric] = - \
-            1 if status is None or errno < 0 else int(
-                status == 'Yes' and errno == 0)
+        m[metric] = -1 if status is None or errno < 0 else int(status == 'Yes' and errno == 0)
     m['ReplicationIoError'] = number(fields.get('Last_IO_Errno'))
     m['ReplicationSqlError'] = number(fields.get('Last_SQL_Errno'))
     m['ReplicationLagSeconds'] = number(fields.get('Seconds_Behind_Source'))
@@ -98,6 +140,8 @@ def replication(m, fields):
 
 def collect():
     m = dict.fromkeys(NAMES, -1)
+    # Extra evidence is written only to the local systemd journal.
+    m.update(RdsQuarantined=-1, RdsProbeError=-1, ReplicaVerified=0, ReplicationIoConnecting=-1)
     state = aws('ssm', 'get-parameter', '--name', '/soldesk/db/failover-state',
                 '--query', 'Parameter.Value', '--output', 'text')
     state = decoded(state)
@@ -150,11 +194,16 @@ def collect():
                     ]
                 )
                 ec2_fields = mysql_result(replica_status)
+                m['ReplicaVerified'] = int(expected_replica(ec2_fields, probe))
+                if ec2_fields:
+                    m['ReplicationIoConnecting'] = int(ec2_fields.get('Replica_IO_Running') == 'Connecting')
     elif m['Ec2ContainerRunning'] == 0:
         m['Ec2SqlHealthy'] = 0
-    rds = aws('rds', 'describe-db-instances', '--db-instance-identifier', os.environ['RDS_ID'],
-              '--query', 'DBInstances[0].DBInstanceStatus', '--output', 'text')
+    db = decoded(aws('rds', 'describe-db-instances', '--db-instance-identifier', os.environ['RDS_ID'],
+                     '--query', 'DBInstances[0]', '--output', 'json'))
+    rds = db.get('DBInstanceStatus') if isinstance(db, dict) else None
     if rds and rds != 'None':
+        m['RdsQuarantined'] = rds_quarantined(db)
         m['RdsStatusCode'] = {'available': 1, 'stopped': 2,
                               'starting': 3, 'stopping': 4}.get(rds, 0)
     rds_fields = None
@@ -175,14 +224,7 @@ mysql --defaults-extra-file="$f" --host="$1" --port=3306 --protocol=TCP --ssl-mo
 '''
             remote = ['docker', 'exec', '-i', CONTAINER, 'sh',
                       '-c', shell, 'sol-monitor', os.environ['RDS_HOST']]
-            probe = run(
-                remote + [
-                    READ_ONLY_QUERY,
-                    '--skip-column-names'
-                ],
-                data=cnf,
-                timeout=12
-            )
+            probe, m['RdsProbeError'] = mysql_probe(remote + [READ_ONLY_QUERY, '--skip-column-names'], cnf)
             m['RdsSqlHealthy'] = int(probe is not None)
             if probe is not None:
                 m['RdsWritable'] = writable(probe)
@@ -209,19 +251,28 @@ def auto_failover_signal(m):
     """0 healthy baseline, 1 transport-failure candidate, -1 unknown/unsafe.
 
     RDS API must still report available so the existing controller can fence it.
-    A stopped IO thread alone is not evidence of a transport outage.
+    Tracked replication can survive an SG change while new connections time out.
+    Only the exact, active quarantine SG permits that exception.
     """
     required = {'ReplicationDirection': 1, 'RdsStatusCode': 1,
                 'Ec2ContainerRunning': 1, 'Ec2SqlHealthy': 1, 'Ec2Writable': 0,
                 'ReplicationChannel': 1, 'ReplicationSqlHealthy': 1,
-                'ReplicationSqlError': 0}
+                'ReplicationSqlError': 0, 'ReplicaVerified': 1}
     if any(m.get(key) != value for key, value in required.items()):
         return -1
-    if (m.get('RdsSqlHealthy') == 1 and m.get('RdsWritable') == 1 and
-            m.get('ReplicationIoHealthy') == 1 and m.get('ReplicationIoError') == 0):
+    isolated = m.get('RdsQuarantined')
+    io_errno = m.get('ReplicationIoError')
+    streaming = m.get('ReplicationIoHealthy') == 1 and io_errno == 0
+    connecting = m.get('ReplicationIoConnecting') == 1 and m.get('ReplicationIoHealthy') == 0
+    if (isolated == 0 and m.get('RdsSqlHealthy') == 1 and m.get('RdsWritable') == 1 and
+            m.get('RdsProbeError') == 0 and streaming):
         return 0
-    if (m.get('RdsSqlHealthy') == 0 and m.get('ReplicationIoHealthy') == 0 and
-            m.get('ReplicationIoError') in (2002, 2003, 2013, 2055)):
+    if (isolated not in (0, 1) or m.get('RdsSqlHealthy') != 0 or m.get('RdsWritable') != -1 or
+            m.get('RdsProbeError') not in TRANSPORT_ERRORS):
+        return -1
+    if connecting and io_errno in TRANSPORT_ERRORS:
+        return 1
+    if isolated == 1 and (streaming or (connecting and io_errno == 0)):
         return 1
     return -1
 
@@ -230,13 +281,14 @@ def main():
     values = collect()
     data = [{'MetricName': k, 'Dimensions': [{'Name': 'Service', 'Value': 'SOL-Dining'}],
              'Value': v, 'Unit': 'Seconds' if k in ('CollectorTimestamp', 'ReplicationLagSeconds') else 'None'}
-            for k, v in values.items()]
+            for k, v in values.items() if k in NAMES or k == 'CollectorTimestamp']
     # Keep existing YACE dimensions/metrics unchanged. The detector has its own series.
     replica_id = os.environ.get('REPLICA_ID')
     if replica_id:
+        values['AutoFailoverSignal'] = auto_failover_signal(values)
         data.append({'MetricName': 'AutoFailoverSignal',
                      'Dimensions': [{'Name': 'ReplicaInstanceId', 'Value': replica_id}],
-                     'Value': auto_failover_signal(values), 'Unit': 'None'})
+                     'Value': values['AutoFailoverSignal'], 'Unit': 'None'})
     result = aws('cloudwatch', 'put-metric-data', '--namespace',
                  NAMESPACE, '--metric-data', json.dumps(data))
     if result is None:
