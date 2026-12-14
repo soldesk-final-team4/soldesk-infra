@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import copy
 import json
 import re
 from pathlib import Path
@@ -73,62 +72,6 @@ def thresholds(steps=None):
     }
 
 
-UNKNOWN = (-1, ("UNKNOWN", "gray"))
-
-HEALTH = dict([
-    UNKNOWN,
-    (0, ("UNHEALTHY", "red")),
-    (1, ("HEALTHY", "green"))
-])
-
-CONNECTED = dict([
-    UNKNOWN,
-    (0, ("DISCONNECTED", "red")),
-    (1, ("CONNECTED", "green"))
-])
-
-WRITABLE = dict([
-    UNKNOWN,
-    (0, ("READ ONLY", "blue")),
-    (1, ("WRITABLE", "green"))
-])
-
-CONTAINER = dict([
-    UNKNOWN,
-    (0, ("STOPPED", "red")),
-    (1, ("RUNNING", "green"))
-])
-
-RDS_STATUS = dict([
-    UNKNOWN,
-    (0, ("OTHER STATE", "orange")),
-    (1, ("AVAILABLE", "green")),
-    (2, ("STOPPED", "red")),
-    (3, ("STARTING", "orange")),
-    (4, ("STOPPING", "orange"))
-])
-
-DIRECTION = dict([
-    UNKNOWN,
-    (0, ("TRANSITION / NONE", "orange")),
-    (1, ("RDS → EC2", "green")),
-    (2, ("EC2 → RDS", "blue"))
-])
-
-CHANNEL = dict([
-    UNKNOWN,
-    (0, ("NO CHANNEL", "red")),
-    (1, ("ACTIVE", "green"))
-])
-
-ERROR = dict([
-    UNKNOWN,
-    (0, ("NO ERROR", "green"))
-])
-
-LAG = dict([UNKNOWN])
-
-
 def stat(
     panel_id,
     title,
@@ -191,62 +134,6 @@ def stat(
     }
 
 
-def timeseries(
-    panel_id,
-    title,
-    expr,
-    x,
-    y,
-    w=24,
-    h=8,
-    unit="s"
-):
-    return {
-        "id": panel_id,
-        "type": "timeseries",
-        "title": title,
-        "datasource": DATASOURCE,
-        "gridPos": {
-            "x": x,
-            "y": y,
-            "w": w,
-            "h": h
-        },
-        "targets": [{
-            "refId": "A",
-            "datasource": DATASOURCE,
-            "editorMode": "code",
-            "expr": expr,
-            "instant": False,
-            "range": True,
-            "legendFormat": title
-        }],
-        "fieldConfig": {
-            "defaults": {
-                "unit": unit,
-                "min": 0,
-                "custom": {
-                    "drawStyle": "line",
-                    "lineWidth": 2,
-                    "fillOpacity": 10,
-                    "spanNulls": False
-                }
-            },
-            "overrides": []
-        },
-        "options": {
-            "legend": {
-                "showLegend": True,
-                "displayMode": "list",
-                "placement": "bottom"
-            },
-            "tooltip": {
-                "mode": "single"
-            }
-        }
-    }
-
-
 def row(panel_id, title, y, description=""):
     return {
         "id": panel_id,
@@ -283,22 +170,6 @@ AGE_STEPS = [
     (300, "orange"),
     (FRESHNESS_LIMIT, "red")
 ]
-
-# 양쪽 DB의 writable 값이 모두 유효할 때만 계산
-rds_write = live("rds_writable")
-ec2_write = live("ec2_writable")
-
-write_count = (
-    f"(({rds_write}) >= 0) "
-    f"+ (({ec2_write}) >= 0)"
-)
-
-WRITE_COUNT = {
-    0: ("NO WRITER", "red"),
-    1: ("SINGLE WRITER", "green"),
-    2: ("POSSIBLE DUAL WRITE", "red")
-}
-
 
 # ---------------------------------------------------------------------
 # 실무형 DB 대시보드 (요약 -> 상태 이력 -> 복제 지연 -> 성능 -> 상세)
@@ -407,9 +278,9 @@ WARNING_ALERTS = (
 
 
 def tile(panel_id, title, expr, x, values, unit="none",
-         steps=None, description=""):
+         steps=None, description="", y=0):
     p = stat(
-        panel_id, title, expr, x, 0,
+        panel_id, title, expr, x, y,
         w=6, h=3, values=values, unit=unit,
         steps=steps, description=description
     )
@@ -883,156 +754,308 @@ def walk_panels(panels):
         )
 
 
-def update_overview(path, dashboard, db_uid):
-    # 이전 실행에서 자동 추가된 패널만 제거
-    # 기존 수동 작성 패널은 보존
-    panels = [
-        p for p in dashboard.get("panels", [])
-        if not p.get("description", "").startswith(MANAGED)
-    ]
+# ---------------------------------------------------------------------
+# 서비스 현황 대시보드
+#
+# 사람이 만든 패널(홈페이지, API, 응답 이력, CPU 등)은 그대로 두고 위치만 다시 잡는다.
+# 이 스크립트가 만드는 패널과 줄의 id는 OVERVIEW_ID_BASE 이상이며,
+# 실행할 때마다 지우고 다시 만든다. 그래서 여러 번 실행해도 결과가 같다.
+# ---------------------------------------------------------------------
 
-    definitions = [
-        (
-            "RDS SQL Connection",
-            live("rds_sql_healthy"),
-            CONNECTED, "none", None,
-            ["RDS SQL Connection", "RDS 접속 상태"]
-        ),
-        (
-            "EC2 MySQL Connection",
-            live("ec2_sql_healthy"),
-            CONNECTED, "none", None,
-            [
-                "EC2 MySQL",
-                "EC2 MySQL Connection",
-                "EC2 MySQL 접속 상태"
-            ]
-        ),
-        (
-            "DB Replication Direction",
-            live("replication_direction"),
-            DIRECTION, "none", None,
-            ["DB Replication Direction",
-             "Replication Direction", "DB 복제 방향"]
-        ),
-        (
-            "DB Replication Lag",
-            live("replication_lag_seconds"),
-            LAG, "s", LAG_STEPS,
-            ["DB Replication Lag",
-             "Replication Lag", "DB 복제 지연 시간"]
-        ),
-        (
-            "Replica IO Thread",
-            live("replication_io_healthy"),
-            HEALTH, "none", None,
-            ["Replica IO Thread", "Replication IO Healthy"]
-        ),
-        (
-            "Replica SQL Thread",
-            live("replication_sql_healthy"),
-            HEALTH, "none", None,
-            ["Replica SQL Thread", "Replication SQL Healthy"]
-        ),
-        (
-            "Database Write Safety",
-            write_count,
-            WRITE_COUNT, "none", None,
-            ["Database Write Safety", "DB 쓰기 안전성"]
-        ),
-        (
-            "DB Collector Freshness",
-            AGE,
-            None, "s", AGE_STEPS,
-            ["DB Collector Freshness"]
-        )
-    ]
+OVERVIEW_ID_BASE = 200
 
-    all_panels = list(walk_panels(panels))
+# 위치만 바꾸고 그대로 쓰는 패널 (제목 -> 키)
+OVERVIEW_KEEP = {
+    "홈페이지": "home",
+    "API 서버": "api",
+    "API · DB": "apidb",
+    "발생 중인 알림": "alerts",
+    "응답 이력": "history",
+    "EC2 CPU": "ec2cpu",
+    "RDS CPU": "rdscpu",
+    "RDS 남은 저장공간": "storage",
+    "Monitoring VM CPU": "vmcpu",
+    "Monitoring VM 메모리 사용률": "vmmem"
+}
 
-    next_id = max(
-        [p.get("id", 0) for p in all_panels],
-        default=0
-    ) + 1
+# 새 구성으로 대체되거나 DB 통합 모니터링으로 옮긴 패널
+OVERVIEW_DROP = [
+    "Active Database",
+    "Failover State",
+    "EC2 MySQL",
+    "EC2 MySQL Connection",
+    "Replication Lag",
+    "DB Replication Lag",
+    "Replica IO Thread",
+    "Replica SQL Thread",
+    "RDS SQL Connection",
+    "DB Replication Direction",
+    "Database Write Safety",
+    "DB Collector Freshness",
+    "RDS 연결 수",
+    "ALB 요청 · 5xx (5분 합, 로그 눈금)",
+    "ALB 비정상 대상 수",
+    "EC2 상태 검사 실패"
+]
 
-    next_y = max(
-        [
-            p.get("gridPos", {}).get("y", 0)
-            + p.get("gridPos", {}).get("h", 0)
-            for p in panels
-        ],
-        default=0
+# 다시 만드는 줄(row)
+OVERVIEW_ROWS = [
+    "서비스 상태",
+    "데이터베이스",
+    "트래픽 (ALB)",
+    "리소스 사용량",
+    "용량 · 상태",
+    "관제 서버",
+    "Database HA / CDC Summary"
+]
+
+# 가용률 색: 99.9% 이상 초록, 99% 이상 주황, 그 미만 빨강
+SERVICE_AVAIL_STEPS = [
+    (None, "red"),
+    (99, "orange"),
+    (99.9, "green")
+]
+
+ALB_5XX = (
+    'sum({__name__=~"aws_applicationelb_httpcode_(target|elb)_5_xx_count_sum"})'
+    " or sum(aws_applicationelb_request_count_sum) * 0"
+)
+
+ALB_REQUESTS = "sum(aws_applicationelb_request_count_sum)"
+
+
+def service_tile(panel_id, title, expr, x, y, steps,
+                 unit="none", description="", decimals=True):
+    p = stat(
+        panel_id, title, expr, x, y,
+        w=4, h=3, unit=unit, steps=steps,
+        description=description
     )
 
-    missing = []
+    d = p["fieldConfig"]["defaults"]
+    d["noValue"] = "확인 불가"
 
-    for title, expr, values, unit, steps, aliases in definitions:
-        names = {normalize(name) for name in aliases}
+    if not decimals:
+        d.pop("decimals")
 
-        matches = [
-            p for p in all_panels
-            if p.get("type") == "stat"
-            and normalize(p.get("title", "")) in names
-        ]
+    p["options"]["text"] = {"valueSize": 30, "titleSize": 13}
 
-        if len(matches) == 1:
-            p = matches[0]
+    return p
 
-            updated = stat(
-                p["id"], p["title"], expr,
-                0, 0,
-                values=values,
-                unit=unit,
-                steps=steps
-            )
 
-            updated["gridPos"] = copy.deepcopy(
-                p["gridPos"]
-            )
+def place(p, x, y, w, h):
+    p["gridPos"] = {"x": x, "y": y, "w": w, "h": h}
 
-            p.update(updated)
+    return p
 
-            print("UPDATE:", p["title"])
 
-        else:
-            missing.append(
-                (title, expr, values, unit, steps)
-            )
+def update_overview(path, dashboard, db_uid):
+    keep = {normalize(t): k for t, k in OVERVIEW_KEEP.items()}
+    drop = {normalize(t) for t in OVERVIEW_DROP}
+    known_rows = {normalize(t) for t in OVERVIEW_ROWS}
 
-    if missing:
-        panels.append(
-            row(
-                next_id,
-                "Database HA / CDC Summary",
-                next_y,
-                MANAGED
-            )
+    kept = {}
+    extras = []
+
+    def managed(p):
+        return (
+            p.get("id", 0) >= OVERVIEW_ID_BASE
+            or p.get("description", "").startswith(MANAGED)
         )
 
-        next_id += 1
-        next_y += 1
+    def visit(p):
+        title = normalize(p.get("title", ""))
 
-        for index, item in enumerate(missing):
-            title, expr, values, unit, steps = item
+        # 줄은 다시 만들고, 줄 안에 들어 있던 패널만 건져 둔다
+        if p.get("type") == "row" and (
+            managed(p) or title in known_rows
+        ):
+            for child in p.get("panels", []):
+                visit(child)
 
-            panels.append(
-                stat(
-                    next_id,
-                    title,
-                    expr,
-                    (index % 4) * 6,
-                    next_y + (index // 4) * 4,
-                    w=6,
-                    values=values,
-                    unit=unit,
-                    steps=steps,
-                    description=MANAGED
-                )
-            )
+            return
 
-            next_id += 1
+        if managed(p) or title in drop:
+            return
 
-            print("ADD:", title)
+        if title in keep:
+            kept[keep[title]] = p
+        else:
+            extras.append(p)
+
+    for p in dashboard.get("panels", []):
+        visit(p)
+
+    missing = sorted(set(OVERVIEW_KEEP.values()) - set(kept))
+
+    if missing:
+        raise RuntimeError(
+            "서비스 현황에서 기존 패널을 찾지 못했습니다: "
+            + ", ".join(missing)
+        )
+
+    next_id = iter(range(OVERVIEW_ID_BASE, 10_000))
+
+    def rid():
+        return next(next_id)
+
+    def selector(key):
+        return kept[key]["targets"][0]["expr"]
+
+    # 기존 패널 보정
+    for key in ("home", "api", "apidb", "alerts"):
+        kept[key].setdefault("options", {}).setdefault(
+            "text", {}
+        )["valueSize"] = 30
+
+    kept["ec2cpu"]["options"]["legend"].update({
+        "displayMode": "list",
+        "placement": "bottom",
+        "calcs": ["lastNotNull"]
+    })
+
+    # 축을 0부터 시작하게 해서 작은 변동이 크게 보이지 않게 한다
+    kept["storage"]["fieldConfig"]["defaults"]["min"] = 0
+
+    d = kept["vmcpu"]["fieldConfig"]["defaults"]
+    d["min"] = 0
+    d.setdefault("custom", {})["axisSoftMax"] = 10
+
+    d = kept["vmmem"]["fieldConfig"]["defaults"]
+    d["min"] = 0
+    d["max"] = 100
+
+    panels = []
+
+    # 1. 서비스 상태: 3 x 3 타일 + 응답 이력
+    panels.append(section(rid(), "서비스 상태", 0))
+
+    for i, key in enumerate(("home", "api", "apidb")):
+        panels.append(place(kept[key], i * 4, 1, 4, 3))
+
+    for i, (key, name) in enumerate((
+        ("home", "홈페이지"),
+        ("api", "API 서버"),
+        ("apidb", "API · DB")
+    )):
+        panels.append(service_tile(
+            rid(), f"{name} 가용률",
+            f"avg_over_time(({selector(key)})[$__range:30s]) * 100",
+            i * 4, 4, SERVICE_AVAIL_STEPS, unit="percent",
+            decimals=False,
+            description="선택한 기간 중 점검에 성공한 비율"
+        ))
+
+    panels.append(place(kept["alerts"], 0, 7, 4, 3))
+
+    panels.append(service_tile(
+        rid(), "ALB 비정상 대상",
+        "sum(aws_applicationelb_un_healthy_host_count_maximum)",
+        4, 7, ERROR_STEPS,
+        description="Target Group의 비정상 대상 수 합계"
+    ))
+
+    panels.append(service_tile(
+        rid(), "EC2 상태 검사 실패",
+        "sum(aws_ec2_status_check_failed_maximum)",
+        8, 7, ERROR_STEPS,
+        description="상태 검사에 실패한 EC2 수 합계"
+    ))
+
+    panels.append(place(kept["history"], 12, 1, 12, 9))
+
+    # 2. 데이터베이스: DB 통합 모니터링과 같은 요약 4칸
+    panels.append(section(rid(), "데이터베이스", 10))
+
+    panels.extend([
+        tile(
+            rid(), "쓰기 상태", WRITER, 0, WRITE_STATUS, y=11,
+            description="쓰기 가능한 DB가 정확히 1개일 때 정상"
+        ),
+        tile(
+            rid(), "쓰기 담당 DB", WRITER, 6, WRITE_OWNER, y=11,
+            description="지금 쓰기를 받는 DB. EC2는 장애 전환 상태"
+        ),
+        tile(
+            rid(), "복제",
+            worst([
+                "replication_channel",
+                "replication_io_healthy",
+                "replication_sql_healthy"
+            ]),
+            12, REPL3, y=11,
+            description="복제 채널, IO 스레드, SQL 스레드가 모두 정상일 때 정상"
+        ),
+        tile(
+            rid(), "복제 지연",
+            live("replication_lag_seconds"),
+            18, LAG_KO, unit="suffix:초", steps=LAG_STEPS, y=11,
+            description="5초 이상 주황, 30초 이상 빨강"
+        )
+    ])
+
+    # 3. 트래픽 (ALB): 요청 수, 오류율, 응답 시간
+    panels.append(section(rid(), "트래픽 (ALB)", 14))
+
+    panels.extend([
+        chart(
+            rid(), "요청 수 (5분 합)",
+            [(ALB_REQUESTS, "요청 수", "blue")],
+            0, 15, 8, 6, "none"
+        ),
+        chart(
+            rid(), "5xx 오류율",
+            [(
+                f"({ALB_5XX}) / {ALB_REQUESTS} * 100",
+                "5xx 오류율", "green"
+            )],
+            8, 15, 8, 6, "percent", soft_max=2, line=1,
+            description="요청이 없는 구간은 비워 둔다"
+        ),
+        chart(
+            rid(), "응답 시간 (평균)",
+            [(
+                "avg(aws_applicationelb_target_response_time_average)",
+                "응답 시간", "blue"
+            )],
+            16, 15, 8, 6, "s"
+        )
+    ])
+
+    # 4. 리소스 사용량
+    panels.append(section(rid(), "리소스 사용량", 21))
+
+    panels.append(place(kept["ec2cpu"], 0, 22, 8, 7))
+    panels.append(place(kept["rdscpu"], 8, 22, 8, 7))
+    panels.append(place(kept["storage"], 16, 22, 8, 7))
+
+    # 5. 관제 서버 (접어 둠)
+    panels.append(section(
+        rid(), "관제 서버", 29,
+        [
+            place(kept["vmcpu"], 0, 30, 12, 7),
+            place(kept["vmmem"], 12, 30, 12, 7)
+        ]
+    ))
+
+    # 이 스크립트가 모르는 패널은 맨 아래에 그대로 둔다
+    next_y = 30
+
+    for p in extras:
+        g = p.get("gridPos", {})
+
+        p["gridPos"] = {
+            "x": g.get("x", 0),
+            "y": next_y,
+            "w": g.get("w", 12),
+            "h": g.get("h", 8)
+        }
+
+        next_y += g.get("h", 8)
+
+        print("KEEP:", p.get("title"))
+
+        panels.append(p)
 
     dashboard["panels"] = panels
 

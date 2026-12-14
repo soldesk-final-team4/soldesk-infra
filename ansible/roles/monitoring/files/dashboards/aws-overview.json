@@ -13,16 +13,17 @@
   },
   "panels": [
     {
-      "id": 101,
-      "title": "서비스 상태",
+      "id": 200,
       "type": "row",
+      "title": "서비스 상태",
+      "description": "",
+      "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 0,
         "w": 24,
         "h": 1
       },
-      "collapsed": false,
       "panels": []
     },
     {
@@ -36,8 +37,8 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 3,
-        "h": 5
+        "w": 4,
+        "h": 3
       },
       "fieldConfig": {
         "defaults": {
@@ -83,7 +84,7 @@
           "values": false
         },
         "text": {
-          "valueSize": 36,
+          "valueSize": 30,
           "titleSize": 13
         }
       },
@@ -110,10 +111,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 3,
+        "x": 4,
         "y": 1,
-        "w": 3,
-        "h": 5
+        "w": 4,
+        "h": 3
       },
       "fieldConfig": {
         "defaults": {
@@ -159,7 +160,7 @@
           "values": false
         },
         "text": {
-          "valueSize": 36,
+          "valueSize": 30,
           "titleSize": 13
         }
       },
@@ -186,10 +187,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 6,
+        "x": 8,
         "y": 1,
-        "w": 3,
-        "h": 5
+        "w": 4,
+        "h": 3
       },
       "fieldConfig": {
         "defaults": {
@@ -235,7 +236,7 @@
           "values": false
         },
         "text": {
-          "valueSize": 36,
+          "valueSize": 30,
           "titleSize": 13
         }
       },
@@ -254,6 +255,231 @@
       ]
     },
     {
+      "id": 201,
+      "type": "stat",
+      "title": "홈페이지 가용률",
+      "description": "선택한 기간 중 점검에 성공한 비율",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "avg_over_time((probe_success{job=\"website\",instance!~\".*/api/.*\"})[$__range:30s]) * 100",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30,
+          "titleSize": 13
+        }
+      }
+    },
+    {
+      "id": 202,
+      "type": "stat",
+      "title": "API 서버 가용률",
+      "description": "선택한 기간 중 점검에 성공한 비율",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 4,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "avg_over_time((probe_success{job=\"website\",instance=~\".*/api/health\"})[$__range:30s]) * 100",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30,
+          "titleSize": 13
+        }
+      }
+    },
+    {
+      "id": 203,
+      "type": "stat",
+      "title": "API · DB 가용률",
+      "description": "선택한 기간 중 점검에 성공한 비율",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 4,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "avg_over_time((probe_success{job=\"website\",instance=~\".*/api/ready\"})[$__range:30s]) * 100",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30,
+          "titleSize": 13
+        }
+      }
+    },
+    {
       "id": 2,
       "title": "발생 중인 알림",
       "type": "stat",
@@ -262,10 +488,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 9,
-        "y": 1,
-        "w": 3,
-        "h": 5
+        "x": 0,
+        "y": 7,
+        "w": 4,
+        "h": 3
       },
       "fieldConfig": {
         "defaults": {
@@ -299,7 +525,7 @@
           "values": false
         },
         "text": {
-          "valueSize": 36,
+          "valueSize": 30,
           "titleSize": 13
         }
       },
@@ -318,6 +544,158 @@
       ]
     },
     {
+      "id": 204,
+      "type": "stat",
+      "title": "ALB 비정상 대상",
+      "description": "Target Group의 비정상 대상 수 합계",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(aws_applicationelb_un_healthy_host_count_maximum)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30,
+          "titleSize": 13
+        }
+      }
+    },
+    {
+      "id": 205,
+      "type": "stat",
+      "title": "EC2 상태 검사 실패",
+      "description": "상태 검사에 실패한 EC2 수 합계",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(aws_ec2_status_check_failed_maximum)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 30,
+          "titleSize": 13
+        }
+      }
+    },
+    {
       "id": 15,
       "title": "응답 이력",
       "type": "state-timeline",
@@ -329,7 +707,7 @@
         "x": 12,
         "y": 1,
         "w": 12,
-        "h": 5
+        "h": 9
       },
       "interval": "1m",
       "description": "커서를 올리면 시각과 UP/DOWN이 보인다. 구간 안에 실패가 한 번이라도 있으면 빨간색이다.",
@@ -417,321 +795,52 @@
       ]
     },
     {
-      "id": 102,
-      "title": "데이터베이스",
+      "id": 206,
       "type": "row",
+      "title": "데이터베이스",
+      "description": "",
+      "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 10,
         "w": 24,
         "h": 1
       },
-      "collapsed": false,
       "panels": []
     },
     {
-      "id": 13,
-      "title": "Active Database",
+      "id": 207,
       "type": "stat",
+      "title": "쓰기 상태",
+      "description": "쓰기 가능한 DB가 정확히 1개일 때 정상",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 7,
-        "w": 4,
-        "h": 5
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "red"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "1": {
-                        "text": "RDS"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "1": {
-                        "text": "EC2 MySQL"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "1": {
-                        "text": "확인 필요"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "D"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "1": {
-                        "text": "확인 불가"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "graphMode": "none",
-        "colorMode": "value",
-        "textMode": "value_and_name",
-        "justifyMode": "center",
-        "wideLayout": false,
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "text": {
-          "valueSize": 30,
-          "titleSize": 13
-        }
+        "y": 11,
+        "w": 6,
+        "h": 3
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "soldining_db_failover_state{state=\"NORMAL\"} == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
-          "legendFormat": "Primary · 읽기/쓰기",
           "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "soldining_db_failover_state{state=\"EC2_PRIMARY\"} == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
-          "legendFormat": "RDS에서 전환됨",
-          "refId": "B",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "soldining_db_failover_state{state!~\"NORMAL|EC2_PRIMARY\"} == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
-          "legendFormat": "{{state}}",
-          "refId": "C",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "absent(soldining_db_failover_state == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300))",
-          "legendFormat": "수집 상태를 볼 것",
-          "refId": "D",
+          "editorMode": "code",
+          "expr": "(max((((aws_sol_dining_database_rds_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0) + 2 * (((aws_sol_dining_database_ec2_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0)) or vector(-1))",
           "instant": true,
           "range": false
         }
-      ]
-    },
-    {
-      "id": 16,
-      "title": "Failover State",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 4,
-        "y": 7,
-        "w": 4,
-        "h": 5
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "red"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "NORMAL"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "EC2_PRIMARY"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "graphMode": "none",
-        "colorMode": "value",
-        "textMode": "name",
-        "justifyMode": "center",
-        "wideLayout": false,
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "text": {
-          "valueSize": 30,
-          "titleSize": 13
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "soldining_db_failover_state == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300)",
-          "legendFormat": "{{state}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "absent(soldining_db_failover_state == 1 and on() (time() - node_textfile_mtime_seconds{file=~\".*db_state.prom\"} < 300))",
-          "legendFormat": "확인 불가",
-          "refId": "B",
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 17,
-      "title": "EC2 MySQL",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 7,
-        "w": 4,
-        "h": 5
-      },
+      ],
       "fieldConfig": {
         "defaults": {
           "unit": "none",
           "decimals": 0,
-          "noValue": "NO DATA",
+          "noValue": "확인 불가",
           "color": {
             "mode": "thresholds"
           },
@@ -740,18 +849,214 @@
               "type": "value",
               "options": {
                 "-1": {
-                  "text": "UNKNOWN",
+                  "text": "확인 불가",
                   "color": "gray",
                   "index": 0
                 },
                 "0": {
-                  "text": "DISCONNECTED",
+                  "text": "쓰기 불가",
                   "color": "red",
                   "index": 1
                 },
                 "1": {
-                  "text": "CONNECTED",
+                  "text": "정상",
                   "color": "green",
+                  "index": 2
+                },
+                "2": {
+                  "text": "정상",
+                  "color": "green",
+                  "index": 3
+                },
+                "3": {
+                  "text": "중복 쓰기 의심",
+                  "color": "red",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 32
+        }
+      }
+    },
+    {
+      "id": 208,
+      "type": "stat",
+      "title": "쓰기 담당 DB",
+      "description": "지금 쓰기를 받는 DB. EC2는 장애 전환 상태",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 11,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(max((((aws_sol_dining_database_rds_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0) + 2 * (((aws_sol_dining_database_ec2_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0)) or vector(-1))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "확인 불가",
+                  "color": "gray",
+                  "index": 0
+                },
+                "0": {
+                  "text": "없음",
+                  "color": "red",
+                  "index": 1
+                },
+                "1": {
+                  "text": "RDS",
+                  "color": "green",
+                  "index": 2
+                },
+                "2": {
+                  "text": "EC2",
+                  "color": "orange",
+                  "index": 3
+                },
+                "3": {
+                  "text": "중복 쓰기 의심",
+                  "color": "red",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "valueSize": 32
+        }
+      }
+    },
+    {
+      "id": 209,
+      "type": "stat",
+      "title": "복제",
+      "description": "복제 채널, IO 스레드, SQL 스레드가 모두 정상일 때 정상",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 11,
+        "w": 6,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(min(label_replace((2 * (((aws_sol_dining_database_replication_channel_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) == bool 1) + (((aws_sol_dining_database_replication_channel_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) == bool -1)), \"c\", \"0\", \"\", \"\") or label_replace((2 * (((aws_sol_dining_database_replication_io_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) == bool 1) + (((aws_sol_dining_database_replication_io_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) == bool -1)), \"c\", \"1\", \"\", \"\") or label_replace((2 * (((aws_sol_dining_database_replication_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) == bool 1) + (((aws_sol_dining_database_replication_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) == bool -1)), \"c\", \"2\", \"\", \"\")) or vector(1))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "확인 불가",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "2": {
+                  "text": "정상",
+                  "color": "green",
+                  "index": 0
+                },
+                "1": {
+                  "text": "확인 불가",
+                  "color": "gray",
+                  "index": 1
+                },
+                "0": {
+                  "text": "끊김",
+                  "color": "red",
                   "index": 2
                 }
               }
@@ -781,7 +1086,26 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "valueSize": 32
         }
+      }
+    },
+    {
+      "id": 210,
+      "type": "stat",
+      "title": "복제 지연",
+      "description": "5초 이상 주황, 30초 이상 빨강",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 11,
+        "w": 6,
+        "h": 3
       },
       "targets": [
         {
@@ -791,32 +1115,16 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(aws_sol_dining_database_ec2_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
+          "expr": "(aws_sol_dining_database_replication_lag_seconds_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
           "instant": true,
           "range": false
         }
       ],
-      "description": ""
-    },
-    {
-      "id": 18,
-      "title": "Replication Lag",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 7,
-        "w": 4,
-        "h": 5
-      },
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "suffix:초",
           "decimals": 0,
-          "noValue": "NO DATA",
+          "noValue": "확인 불가",
           "color": {
             "mode": "thresholds"
           },
@@ -825,7 +1133,7 @@
               "type": "value",
               "options": {
                 "-1": {
-                  "text": "UNKNOWN",
+                  "text": "확인 불가",
                   "color": "gray",
                   "index": 0
                 }
@@ -868,7 +1176,40 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "valueSize": 32
         }
+      }
+    },
+    {
+      "id": 211,
+      "type": "row",
+      "title": "트래픽 (ALB)",
+      "description": "",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 212,
+      "type": "timeseries",
+      "title": "요청 수 (5분 합)",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 8,
+        "h": 6
       },
       "targets": [
         {
@@ -878,82 +1219,145 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(aws_sol_dining_database_replication_lag_seconds_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
-          "instant": true,
-          "range": false
+          "expr": "sum(aws_applicationelb_request_count_sum)",
+          "instant": false,
+          "range": true,
+          "interval": "1m",
+          "legendFormat": "요청 수"
         }
       ],
-      "description": ""
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "gradientMode": "none",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     },
     {
-      "id": 19,
-      "title": "Replica IO Thread",
-      "type": "stat",
+      "id": 213,
+      "type": "timeseries",
+      "title": "5xx 오류율",
+      "description": "요청이 없는 구간은 비워 둔다",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 15,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(sum({__name__=~\"aws_applicationelb_httpcode_(target|elb)_5_xx_count_sum\"}) or sum(aws_applicationelb_request_count_sum) * 0) / sum(aws_applicationelb_request_count_sum) * 100",
+          "instant": false,
+          "range": true,
+          "interval": "1m",
+          "legendFormat": "5xx 오류율"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "gradientMode": "none",
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "axisSoftMax": 2
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 214,
+      "type": "timeseries",
+      "title": "응답 시간 (평균)",
+      "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 16,
-        "y": 7,
-        "w": 4,
-        "h": 5
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "NO DATA",
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "UNKNOWN",
-                  "color": "gray",
-                  "index": 0
-                },
-                "0": {
-                  "text": "UNHEALTHY",
-                  "color": "red",
-                  "index": 1
-                },
-                "1": {
-                  "text": "HEALTHY",
-                  "color": "green",
-                  "index": 2
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "gray",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "textMode": "value",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
+        "y": 15,
+        "w": 8,
+        "h": 6
       },
       "targets": [
         {
@@ -963,109 +1367,62 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(aws_sol_dining_database_replication_io_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
-          "instant": true,
-          "range": false
+          "expr": "avg(aws_applicationelb_target_response_time_average)",
+          "instant": false,
+          "range": true,
+          "interval": "1m",
+          "legendFormat": "응답 시간"
         }
       ],
-      "description": ""
-    },
-    {
-      "id": 20,
-      "title": "Replica SQL Thread",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 20,
-        "y": 7,
-        "w": 4,
-        "h": 5
-      },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "NO DATA",
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "UNKNOWN",
-                  "color": "gray",
-                  "index": 0
-                },
-                "0": {
-                  "text": "UNHEALTHY",
-                  "color": "red",
-                  "index": 1
-                },
-                "1": {
-                  "text": "HEALTHY",
-                  "color": "green",
-                  "index": 2
-                }
-              }
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "gradientMode": "none",
+            "thresholdsStyle": {
+              "mode": "off"
             }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "gray",
-                "value": null
-              }
-            ]
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
           }
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "textMode": "value",
-        "reduceOptions": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
           "calcs": [
             "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
         }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "(aws_sol_dining_database_replication_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "description": ""
+      }
     },
     {
-      "id": 103,
-      "title": "리소스 사용량",
+      "id": 215,
       "type": "row",
+      "title": "리소스 사용량",
+      "description": "",
+      "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 21,
         "w": 24,
         "h": 1
       },
-      "collapsed": false,
       "panels": []
     },
     {
@@ -1078,9 +1435,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
-        "w": 24,
-        "h": 9
+        "y": 22,
+        "w": 8,
+        "h": 7
       },
       "fieldConfig": {
         "defaults": {
@@ -1131,11 +1488,10 @@
       "options": {
         "legend": {
           "showLegend": true,
-          "displayMode": "table",
-          "placement": "right",
+          "displayMode": "list",
+          "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -1153,10 +1509,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 8,
         "y": 22,
-        "w": 12,
-        "h": 9
+        "w": 8,
+        "h": 7
       },
       "fieldConfig": {
         "defaults": {
@@ -1217,52 +1573,25 @@
       }
     },
     {
-      "id": 8,
-      "title": "ALB 요청 · 5xx (5분 합, 로그 눈금)",
+      "id": 7,
+      "title": "RDS 남은 저장공간",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 22,
-        "w": 12,
-        "h": 9
+        "w": 8,
+        "h": 7
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0,
-          "custom": {
-            "scaleDistribution": {
-              "type": "symlog",
-              "log": 10,
-              "linearThreshold": 1
-            },
-            "lineWidth": 2,
-            "fillOpacity": 15,
-            "gradientMode": "opacity",
-            "showPoints": "never"
-          }
+          "unit": "bytes",
+          "min": 0
         },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "5xx"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "targets": [
         {
@@ -1270,184 +1599,24 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(aws_applicationelb_request_count_sum)",
-          "legendFormat": "요청",
+          "expr": "aws_rds_free_storage_space_average",
+          "legendFormat": "{{dimension_DBInstanceIdentifier}}",
           "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum({__name__=~\"aws_applicationelb_httpcode_(target|elb)_5_xx_count_sum\"}) or sum(aws_applicationelb_request_count_sum) * 0",
-          "legendFormat": "5xx",
-          "refId": "B"
-        }
-      ],
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 104,
-      "title": "용량 · 상태",
-      "type": "row",
-      "gridPos": {
-        "x": 0,
-        "y": 31,
-        "w": 24,
-        "h": 1
-      },
-      "collapsed": true,
-      "panels": [
-        {
-          "id": 6,
-          "title": "RDS 연결 수",
-          "type": "timeseries",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "gridPos": {
-            "x": 0,
-            "y": 32,
-            "w": 12,
-            "h": 8
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "short"
-            },
-            "overrides": []
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "aws_rds_database_connections_average",
-              "legendFormat": "{{dimension_DBInstanceIdentifier}}",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "id": 7,
-          "title": "RDS 남은 저장공간",
-          "type": "timeseries",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "gridPos": {
-            "x": 12,
-            "y": 32,
-            "w": 12,
-            "h": 8
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "bytes"
-            },
-            "overrides": []
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "aws_rds_free_storage_space_average",
-              "legendFormat": "{{dimension_DBInstanceIdentifier}}",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "id": 10,
-          "title": "ALB 비정상 대상 수",
-          "type": "timeseries",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "gridPos": {
-            "x": 0,
-            "y": 40,
-            "w": 12,
-            "h": 8
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "short"
-            },
-            "overrides": []
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "aws_applicationelb_un_healthy_host_count_maximum",
-              "legendFormat": "{{dimension_TargetGroup}}",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "id": 4,
-          "title": "EC2 상태 검사 실패",
-          "type": "timeseries",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "gridPos": {
-            "x": 12,
-            "y": 40,
-            "w": 12,
-            "h": 8
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "short"
-            },
-            "overrides": []
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "aws_ec2_status_check_failed_maximum",
-              "legendFormat": "{{tag_Name}}",
-              "refId": "A"
-            }
-          ]
         }
       ]
     },
     {
-      "id": 105,
-      "title": "관제 서버",
+      "id": 216,
       "type": "row",
+      "title": "관제 서버",
+      "description": "",
+      "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 29,
         "w": 24,
         "h": 1
       },
-      "collapsed": true,
       "panels": [
         {
           "id": 11,
@@ -1459,13 +1628,17 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 33,
+            "y": 30,
             "w": 12,
-            "h": 8
+            "h": 7
           },
           "fieldConfig": {
             "defaults": {
-              "unit": "percent"
+              "unit": "percent",
+              "min": 0,
+              "custom": {
+                "axisSoftMax": 10
+              }
             },
             "overrides": []
           },
@@ -1491,13 +1664,15 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 33,
+            "y": 30,
             "w": 12,
-            "h": 8
+            "h": 7
           },
           "fieldConfig": {
             "defaults": {
-              "unit": "percent"
+              "unit": "percent",
+              "min": 0,
+              "max": 100
             },
             "overrides": []
           },
@@ -1514,356 +1689,6 @@
           ]
         }
       ]
-    },
-    {
-      "id": 106,
-      "type": "row",
-      "title": "Database HA / CDC Summary",
-      "description": "[SOL-DB-SUMMARY]",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 33,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 107,
-      "type": "stat",
-      "title": "RDS SQL Connection",
-      "description": "[SOL-DB-SUMMARY]",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 34,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "(aws_sol_dining_database_rds_sql_healthy_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "NO DATA",
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "UNKNOWN",
-                  "color": "gray",
-                  "index": 0
-                },
-                "0": {
-                  "text": "DISCONNECTED",
-                  "color": "red",
-                  "index": 1
-                },
-                "1": {
-                  "text": "CONNECTED",
-                  "color": "green",
-                  "index": 2
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "gray",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "textMode": "value",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 108,
-      "type": "stat",
-      "title": "DB Replication Direction",
-      "description": "[SOL-DB-SUMMARY]",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 6,
-        "y": 34,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "(aws_sol_dining_database_replication_direction_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "NO DATA",
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "-1": {
-                  "text": "UNKNOWN",
-                  "color": "gray",
-                  "index": 0
-                },
-                "0": {
-                  "text": "TRANSITION / NONE",
-                  "color": "orange",
-                  "index": 1
-                },
-                "1": {
-                  "text": "RDS → EC2",
-                  "color": "green",
-                  "index": 2
-                },
-                "2": {
-                  "text": "EC2 → RDS",
-                  "color": "blue",
-                  "index": 3
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "gray",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "textMode": "value",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 109,
-      "type": "stat",
-      "title": "Database Write Safety",
-      "description": "[SOL-DB-SUMMARY]",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 34,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "(((aws_sol_dining_database_rds_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0) + (((aws_sol_dining_database_ec2_writable_maximum) and ((time() - aws_sol_dining_database_collector_timestamp_maximum) >= 0 and (time() - aws_sol_dining_database_collector_timestamp_maximum) <= 900)) >= 0)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "NO DATA",
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "NO WRITER",
-                  "color": "red",
-                  "index": 0
-                },
-                "1": {
-                  "text": "SINGLE WRITER",
-                  "color": "green",
-                  "index": 1
-                },
-                "2": {
-                  "text": "POSSIBLE DUAL WRITE",
-                  "color": "red",
-                  "index": 2
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "gray",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "textMode": "value",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 110,
-      "type": "stat",
-      "title": "DB Collector Freshness",
-      "description": "[SOL-DB-SUMMARY]",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 18,
-        "y": 34,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "time() - aws_sol_dining_database_collector_timestamp_maximum",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "decimals": 0,
-          "noValue": "NO DATA",
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "gray",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 0
-              },
-              {
-                "color": "orange",
-                "value": 300
-              },
-              {
-                "color": "red",
-                "value": 900
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "textMode": "value",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
     }
   ],
   "links": [
