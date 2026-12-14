@@ -1,6 +1,7 @@
 ---
 monitoring_dir: /opt/monitoring
 monitoring_grafana_bind_address: "{{ monitoring_host_ip }}"
+monitoring_grafana_url: "http://{{ monitoring_grafana_bind_address }}:3000"
 monitoring_prometheus_retention: 15d
 monitoring_cloudwatch_scraping_interval: 300
 monitoring_db_state_parameter: /soldesk/db/failover-state
