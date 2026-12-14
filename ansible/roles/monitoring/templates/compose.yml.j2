@@ -40,7 +40,7 @@ services:
     image: {{ monitoring_grafana_image }}
     environment:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /etc/grafana/secrets/admin_password
-      GF_USERS_ALLOW_SIGN_UP: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_AUTO_ASSIGN_ORG_ROLE: "Viewer"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro,z
