@@ -4,7 +4,7 @@ groups:
     rules:
       - alert: AwsAlbUnhealthyTarget
         expr: aws_applicationelb_un_healthy_host_count_maximum > 0
-        for: 5m
+        for: 1m
         labels:
           severity: critical
         annotations:
@@ -20,7 +20,7 @@ groups:
 
       - alert: AwsRdsCpuHigh
         expr: aws_rds_cpuutilization_average > 80
-        for: 10m
+        for: 5m
         labels:
           severity: warning
         annotations:
@@ -28,7 +28,7 @@ groups:
 
       - alert: AwsRdsFreeStorageLow
         expr: aws_rds_free_storage_space_average < 2 * 1024 * 1024 * 1024
-        for: 10m
+        for: 1m
         labels:
           severity: critical
         annotations:
@@ -36,7 +36,7 @@ groups:
 
       - alert: AwsEc2StatusCheckFailed
         expr: aws_ec2_status_check_failed_maximum > 0
-        for: 5m
+        for: 1m
         labels:
           severity: critical
         annotations:
@@ -44,7 +44,7 @@ groups:
 
       - alert: AwsEc2CpuHigh
         expr: aws_ec2_cpuutilization_average > 80
-        for: 15m
+        for: 5m
         labels:
           severity: warning
         annotations:
@@ -52,7 +52,7 @@ groups:
 
       - alert: AwsNatPortAllocationError
         expr: aws_natgateway_error_port_allocation_sum > 0
-        for: 5m
+        for: 1m
         labels:
           severity: warning
         annotations:

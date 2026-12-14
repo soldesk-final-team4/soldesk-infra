@@ -1,7 +1,7 @@
 # Ansible이 관리한다. 직접 고치지 않는다.
 global:
   scrape_interval: 30s
-  evaluation_interval: 30s
+  evaluation_interval: 15s
 
 rule_files:
   - /etc/prometheus/rules/*.yml
@@ -34,6 +34,7 @@ scrape_configs:
           cloud: aws
 
   - job_name: website
+    scrape_interval: 15s
     metrics_path: /probe
     params:
       module: [http_2xx]

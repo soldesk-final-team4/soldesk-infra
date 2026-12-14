@@ -70,7 +70,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -87,7 +87,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -108,7 +108,7 @@ groups:
           )
           and on()
           sol_db:collector_fresh
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -125,7 +125,7 @@ groups:
           )
           and on()
           sol_db:collector_fresh
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -146,7 +146,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -163,7 +163,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -180,7 +180,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -203,7 +203,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -247,7 +247,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -373,7 +373,7 @@ groups:
           )
           and on()
           sol_db:collector_fresh
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining
@@ -396,7 +396,7 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 2m
+        for: 1m
         labels:
           severity: critical
           service: sol-dining

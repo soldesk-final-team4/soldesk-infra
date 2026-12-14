@@ -3,7 +3,7 @@ groups:
     rules:
       - alert: ScrapeTargetDown
         expr: up == 0
-        for: 3m
+        for: 1m
         labels:
           severity: critical
         annotations:
@@ -12,18 +12,18 @@ groups:
       # exporter는 떠 있는데 AWS 지표가 없는 경우 (키 오류, 시각 차이, 인프라 삭제)
       - alert: CloudWatchDataMissing
         expr: absent(aws_ec2_cpuutilization_average)
-        for: 20m
+        for: 10m
         labels:
           severity: warning
           cloud: aws
         annotations:
-          summary: "CloudWatch EC2 지표가 20분 넘게 없음"
+          summary: "CloudWatch EC2 지표가 10분 넘게 없음"
 
       - alert: HostDiskAlmostFull
         expr: >-
           node_filesystem_avail_bytes{fstype=~"xfs|ext4"}
           / node_filesystem_size_bytes{fstype=~"xfs|ext4"} < 0.15
-        for: 10m
+        for: 5m
         labels:
           severity: warning
         annotations:
