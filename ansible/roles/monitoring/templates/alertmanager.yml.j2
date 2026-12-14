@@ -31,18 +31,17 @@ receivers:
 
         color: '{{ if eq .Status "resolved" }}good{{ else if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}'
 
+        # Slack은 attachment의 text가 700자 이상이거나 줄바꿈이 5개 이상이면
+        # "자세히 표시"로 접는다. 알림 1개를 4줄(줄바꿈 3개)로 줄여 접히지 않게 한다.
+        # 심각도·상태는 제목에 이미 있으므로 본문에서 뺐다.
         text: |-
-          {{ range .Alerts }}
-          *클라우드:* {{ or .Labels.cloud "N/A" }}
-          *서비스:* {{ or .Labels.service "N/A" }}
-          *구성 요소:* {{ or .Labels.component "N/A" }}
-          *심각도:* {{ .Labels.severity }}
-          *상태:* {{ .Status | toUpper }}
-          *알림:* {{ .Annotations.summary }}
-          *상세 내용:* {{ or .Annotations.description "N/A" }}
-          *발생 시각:* {{ .StartsAt }}
-          {{ if eq .Status "resolved" }}
-          *복구 시각:* {{ .EndsAt }}
-          {{ end }}
-          {{ end }}
+          {{- range $i, $a := .Alerts -}}
+          {{- if $i }}
+
+          {{ end -}}
+          *알림:* {{ $a.Annotations.summary }}
+          *상세:* {{ or $a.Annotations.description "-" }}
+          *대상:* {{ or $a.Labels.cloud "N/A" }} · {{ or $a.Labels.service "N/A" }} · {{ or $a.Labels.component "N/A" }}
+          *시각:* {{ $a.StartsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }}{{ if eq $a.Status "resolved" }} → 복구 {{ $a.EndsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }}{{ end }}
+          {{- end }}
 {% endraw %}
