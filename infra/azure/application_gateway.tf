@@ -178,22 +178,22 @@ resource "azurerm_application_gateway" "dr" {
   # 03-7-1. HTTPS Listener - 
   # ----------------------------------------
   # 운영 및 상태 검사 도메인의 HTTPS 요청 수신
-  http_listener {
-    name     = "dr-https-listener"
-    protocol = "Https"
+  # http_listener {
+  #   name     = "dr-https-listener"
+  #   protocol = "Https"
 
-    frontend_ip_configuration_name = local.dr_frontend_ip
-    frontend_port_name             = var.dr_https_frontend_port_name
+  #   frontend_ip_configuration_name = local.dr_frontend_ip
+  #   frontend_port_name             = var.dr_https_frontend_port_name
 
-    ssl_certificate_name = "SOL-DR-TLS-CERT"
+  #   ssl_certificate_name = "SOL-DR-TLS-CERT"
 
-    host_names = [
-      "soldeskdj.store",
-      "azure-health.soldeskdj.store"
-    ]
+  #   host_names = [
+  #     "soldeskdj.store",
+  #     "azure-health.soldeskdj.store"
+  #   ]
 
-    require_sni = var.dr_https_require_sni
-  }
+  #   require_sni = var.dr_https_require_sni
+  # }
 
   # ----------------------------------------
   # 03-8. Request Routing Rule
