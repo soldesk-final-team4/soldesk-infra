@@ -50,7 +50,12 @@ resource "aws_route53_health_check" "primary" {
   regions            = local.health_regions
 
   tags = {
-    Name = "SQL-AWS-Primary-HealthCheck"
+    Name        = "SQL-AWS-Primary-HealthCheck"
+    Cloud       = "AWS"
+    Environment = "dev"
+    Project     = "soldesk"
+    Purpose     = "DNS-Failover"
+    Team        = "Team4"
   }
 }
 
