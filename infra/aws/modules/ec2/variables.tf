@@ -75,3 +75,8 @@ variable "root_volume_size" {
   type        = number
   default     = 8
 }
+variable "source_dest_check" {
+  description = "Whether to enable source/destination checks on the EC2 instance."
+  type        = bool
+  default     = true
+}
