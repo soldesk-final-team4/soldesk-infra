@@ -17,7 +17,7 @@ data "aws_ssm_parameter" "al2023" {
 # 2. Bastion EC2
 #------------------------------------------------------------------------------
 resource "aws_instance" "this" {
-
+  source_dest_check = var.source_dest_check
   # 기본 설정
   ami                  = data.aws_ssm_parameter.al2023.value
   instance_type        = var.bastion_instance_type

@@ -46,8 +46,8 @@ module "network" {
 # EC2 (Bastion)
 # =====================================
 module "ec2" {
-  source = "./modules/ec2"
-
+  source            = "./modules/ec2"
+  source_dest_check = false
   # EC2 기본 설정
   bastion_instance_name         = "SOL-bastion-EC2"
   bastion_instance_type         = var.bastion_instance_type
