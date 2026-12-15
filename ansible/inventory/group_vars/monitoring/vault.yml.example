@@ -1,0 +1,6 @@
+---
+# 작성: ansible-vault create inventory/group_vars/monitoring/vault.yml
+vault_slack_webhook_url: "https://hooks.slack.com/services/REPLACE_ME"
+vault_grafana_admin_password: "REPLACE_ME"
+vault_aws_access_key_id: "REPLACE_ME"
+vault_aws_secret_access_key: "REPLACE_ME"

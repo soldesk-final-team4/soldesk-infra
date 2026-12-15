@@ -1,0 +1,35 @@
+groups:
+  - name: database
+    rules:
+      # 평상시는 NORMAL(앱이 RDS 사용)
+      - alert: DbNotOnPrimary
+        expr: soldining_db_failover_state{state=~"EC2_PRIMARY|RECOVERING_RDS"} == 1
+        for: 1m
+        keep_firing_for: 3m
+        labels:
+          severity: warning
+          cloud: aws
+        annotations:
+          summary: "DB가 평상시 상태가 아님: {{ $labels.state }} (EC2_PRIMARY = EC2 MySQL 사용 중)"
+
+      - alert: DbSwitchInProgress
+        expr: soldining_db_failover_state{state=~"FAILING_OVER|FAILING_BACK|UNKNOWN"} == 1
+        keep_firing_for: 3m
+        labels:
+          severity: critical
+          cloud: aws
+        annotations:
+          summary: "API가 DB 요청을 거부하는 상태: {{ $labels.state }}"
+
+      # 조회 실패, db-state 컨테이너 중단(파일이 갱신 안 됨), 지표 없음
+      - alert: DbStateUnreadable
+        expr: >-
+          soldining_db_state_read_success == 0
+          or time() - node_textfile_mtime_seconds{file=~".*db_state.prom"} > 300
+          or absent(soldining_db_state_read_success)
+        for: 5m
+        labels:
+          severity: warning
+          cloud: aws
+        annotations:
+          summary: "액티브 DB 상태를 확인할 수 없음 (db-state 로그와 AWS 권한 확인)"

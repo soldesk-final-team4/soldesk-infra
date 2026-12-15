@@ -213,3 +213,15 @@ variable "egress_all_cidr" {
   type        = string
   default     = "0.0.0.0/0"
 }
+
+
+#------------------------------------------------------------------------------
+# AZ-c EC2 MySQL replica (training / manual failover)
+#  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 
+#  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
+#------------------------------------------------------------------------------
+variable "enable_mysql_replica" {
+  description = "Allow only DB-c to use existing NAT for replica package installation"
+  type        = bool
+  default     = false
+}

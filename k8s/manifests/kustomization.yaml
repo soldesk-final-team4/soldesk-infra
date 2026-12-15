@@ -1,17 +1,23 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
+namespace: sol-dining
+
 resources:
+  - web-ingress.yaml
+  - namespace.yaml
   - web-deployment.yaml
   - web-service.yaml
   - was-deployment.yaml
   - was-service.yaml
+  - was-configmap.yaml
+  - was-serviceaccount.yaml
 
 images:
-  - name: soldesk-web
-    newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/soldesk-web
-    newTag: fd769e54793a8944cb628b5d2fd2e98fe9f02cde
+  - name: sol-web
+    newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/sol-web
+    newTag: 6413aba6d6dc077f42e896caa9636ba9bb4288ba
 
-  - name: soldesk-was
-    newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/soldesk-was
-    newTag: fd769e54793a8944cb628b5d2fd2e98fe9f02cde
+  - name: sol-was
+    newName: 350353785437.dkr.ecr.ap-northeast-2.amazonaws.com/sol-was
+    newTag: 6413aba6d6dc077f42e896caa9636ba9bb4288ba

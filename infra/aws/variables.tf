@@ -146,7 +146,7 @@ variable "private_db_subnet_tags" {
 variable "nat_gateway_mode" {
   description = "single: nat_primary_az_key에만 NAT / per_az: Public Subnet마다 NAT"
   type        = string
-  default     = "single" # 개발: single, 가용성 필요 시 per_az
+  default     = "per_az" # 개발: single, 가용성 필요 시 per_az
 
   validation {
     condition     = contains(["single", "per_az"], var.nat_gateway_mode)
@@ -273,4 +273,46 @@ variable "cognito_callback_urls" {
     "http://localhost:8080/"
     #    "https://YOUR_SERVICE_DOMAIN/"
   ]
+}
+
+
+#------------------------------------------------------------------------------
+# AZ-c EC2 MySQL replica (training / manual failover)
+#  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 
+#  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
+#------------------------------------------------------------------------------
+
+variable "enable_mysql_replica" {
+  description = "Create EC2 MySQL standby and its DB-c NAT route"
+  type        = bool
+  default     = true
+}
+
+variable "mysql_replica_instance_type" {
+  description = "Amazon Linux 2023 x86_64 instance type"
+  type        = string
+  default     = "t3.micro"
+}
+# -----------------------------------------------------------------------------
+# EKS
+# -----------------------------------------------------------------------------
+
+variable "cluster_name" {
+  description = "Name of the EKS cluster"
+  type        = string
+}
+
+variable "kubernetes_version" {
+  description = "Kubernetes version for the EKS cluster"
+  type        = string
+}
+
+variable "api_access_cidrs" {
+  description = "IPv4 CIDR blocks allowed to access the public EKS API endpoint"
+  type        = list(string)
+}
+
+variable "eks_admin_role_arn" {
+  description = "IAM Role ARN for EKS cluster administration"
+  type        = string
 }

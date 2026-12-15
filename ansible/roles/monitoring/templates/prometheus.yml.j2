@@ -1,0 +1,53 @@
+# Ansible이 관리한다. 직접 고치지 않는다.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+# cloud 라벨로 AWS, Azure, 온프레미스를 구분한다.
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          cloud: onprem
+
+  - job_name: node
+    static_configs:
+      - targets: ["{{ monitoring_host_ip }}:9100"]
+        labels:
+          cloud: onprem
+          host: monitoring-vm
+
+  - job_name: cloudwatch
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["yace:5000"]
+        labels:
+          cloud: aws
+
+  - job_name: website
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+{% for target in website_probe_targets %}
+          - "{{ target }}"
+{% endfor %}
+        labels:
+          cloud: aws
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115

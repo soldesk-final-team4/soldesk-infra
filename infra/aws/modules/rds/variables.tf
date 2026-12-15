@@ -10,7 +10,7 @@ variable "identifier" {
 variable "engine_version" {
   description = "MySQL 엔진 버전"
   type        = string
-  default     = "8.4"
+  default     = "8.4.13"
 }
 
 variable "instance_class" {
@@ -56,6 +56,11 @@ variable "rds_security_group_id" {
   type        = string
 }
 
+variable "multi_az" {
+  description = "RDS MySQL Multi-AZ 배포 활성화 여부"
+  type        = bool
+  default     = false
+}
 
 #------------------------------------------------------------------------------
 # 스토리지 설정
@@ -85,5 +90,5 @@ variable "deletion_protection" {
 variable "skip_final_snapshot" {
   description = "RDS 삭제 시 최종 스냅샷 생성 생략 여부"
   type        = bool
-  default     = false
+  default     = true
 }

@@ -24,16 +24,3 @@ output "bastion_instance_profile_name" {
 
 
 
-
-#------------------------------------------------------------------------------
-# Cognito Lambda IAM Outputs
-#------------------------------------------------------------------------------
-
-output "cognito_lambda_role_arn" {
-  description = "Cognito Post Confirmation Lambda Role ARN"
-  value       = aws_iam_role.cognito_lambda.arn
-
-  depends_on = [
-    aws_iam_role_policy_attachment.cognito_lambda_logs
-  ]
-}

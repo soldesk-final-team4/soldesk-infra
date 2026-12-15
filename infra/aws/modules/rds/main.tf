@@ -42,8 +42,8 @@ resource "aws_db_instance" "this" {
   #----------------------------------------------------------------------------
   # 가용성 및 네트워크 설정
   #----------------------------------------------------------------------------
-  multi_az               = false
-  availability_zone      = var.availability_zone
+  multi_az               = var.multi_az
+  availability_zone      = var.multi_az ? null : var.availability_zone
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [var.rds_security_group_id]
   publicly_accessible    = false
@@ -69,7 +69,7 @@ resource "aws_db_instance" "this" {
   # 유지보수 설정
   #----------------------------------------------------------------------------
   maintenance_window         = "sun:19:00-sun:19:30"
-  auto_minor_version_upgrade = true
+  auto_minor_version_upgrade = false
   apply_immediately          = false
 
 

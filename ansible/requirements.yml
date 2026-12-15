@@ -1,0 +1,5 @@
+---
+# ansible-core 2.15 이상에서 사용
+collections:
+  - name: community.docker
+    version: ">=4.0.0,<5.0.0"

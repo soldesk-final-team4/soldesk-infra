@@ -87,31 +87,53 @@ output "bastion_instance_profile_name" {
 }
 
 
+#------------------------------------------------------------------------------
+# AZ-c EC2 MySQL replica (training / manual failover)
+#  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 
+#  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
+#------------------------------------------------------------------------------
+
+output "mysql_replica_instance_id" {
+  value = one(module.mysql_replica[*].instance_id)
+}
+
+output "mysql_replica_private_ip" {
+  value = one(module.mysql_replica[*].private_ip)
+}
+
+output "mysql_replica_security_group_id" {
+  value = one(module.mysql_replica[*].security_group_id)
+}
+
+output "mysql_replica_admin_secret_arn" {
+  description = "ARN only; administrator password is never a Terraform output"
+  value       = one(module.mysql_replica[*].admin_secret_arn)
+}
+
+output "mysql_replication_secret_arn" {
+  description = "RDS to EC2 replication Secret ARN"
+  value       = one(module.mysql_replica[*].replication_secret_arn)
+}
 
 #------------------------------------------------------------------------------
-# Cognito Outputs
+# WAS Application Secrets
 #------------------------------------------------------------------------------
 
-output "cognito_user_pool_id" {
-  value = module.cognito.user_pool_id
+output "rds_app_secret_arn" {
+  description = "RDS MySQL WAS application Secret ARN"
+  value       = aws_secretsmanager_secret.primary_app.arn
 }
 
-output "cognito_user_pool_arn" {
-  value = module.cognito.user_pool_arn
+output "mysql_replica_app_secret_arn" {
+  description = "EC2 MySQL WAS application Secret ARN"
+  value       = one(module.mysql_replica[*].app_secret_arn)
 }
 
-output "cognito_client_id" {
-  value = module.cognito.client_id
-}
-
-output "cognito_domain" {
-  value = module.cognito.domain_url
-}
-
-output "cognito_lambda_function_name" {
-  value = module.cognito.lambda_function_name
-}
-
-output "cognito_lambda_role_arn" {
-  value = module.iam.cognito_lambda_role_arn
+#------------------------------------------------------------------------------
+# 역방향 CDC (EC2 → RDS) Secret
+#------------------------------------------------------------------------------
+output "mysql_reverse_replication_secret_arn" {
+  value = one(
+    module.mysql_replica[*].reverse_replication_secret_arn
+  )
 }

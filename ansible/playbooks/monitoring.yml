@@ -1,0 +1,7 @@
+---
+- name: Deploy the monitoring stack
+  hosts: monitoring
+  become: true
+  roles:
+    - role: docker
+    - role: monitoring

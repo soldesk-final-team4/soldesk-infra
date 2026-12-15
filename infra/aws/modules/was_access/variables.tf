@@ -17,13 +17,13 @@ variable "eks_cluster_name" {
 variable "namespace" {
   description = "WAS가 배포된 Kubernetes Namespace (k8s/manifests에 namespace 지정이 없으면 default)"
   type        = string
-  default     = "default"
+  default     = "sol-dining"
 }
 
 variable "service_account_name" {
   description = "WAS Pod의 ServiceAccount 이름 (k8s/manifests/was-serviceaccount.yaml과 동일)"
   type        = string
-  default     = "soldesk-was"
+  default     = "sol-was"
 }
 
 variable "image_bucket_name" {
@@ -36,13 +36,13 @@ variable "image_bucket_name" {
   }
 }
 
-variable "db_secret_arn" {
-  description = "앱용 DB 접속 Secret ARN (RDS 자동 생성 마스터 Secret이 아님)"
-  type        = string
+variable "db_secret_arns" {
+  description = "WAS가 접근할 수 있는 Application DB Secret ARN 목록"
+  type        = list(string)
 
   validation {
-    condition     = length(var.db_secret_arn) > 0
-    error_message = "db_secret_arn이 비어 있습니다."
+    condition     = length(var.db_secret_arns) > 0
+    error_message = "db_secret_arns가 비어 있습니다."
   }
 }
 
@@ -50,4 +50,9 @@ variable "tags" {
   description = "추가 태그"
   type        = map(string)
   default     = {}
+}
+
+variable "db_failover_state_parameter_arn" {
+  description = "Runtime failover state parameter ARN"
+  type        = string
 }

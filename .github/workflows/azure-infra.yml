@@ -14,6 +14,22 @@ on:
       - ".github/workflows/azure-infra.yml"
 
   workflow_dispatch:
+    inputs:
+      operation:
+        description: "Azure Terraform operation"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+          - destroy-plan
+          - destroy
+      confirm_destroy:
+        description: "Confirm deletion of ALL managed Azure DR resources and database data"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,7 +57,10 @@ jobs:
   cd:
     name: Terraform CD
     needs: ci
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && vars.AZURE_AUTO_DEPLOY == 'true'))
 
     runs-on: ubuntu-latest
 
@@ -54,13 +73,17 @@ jobs:
       cancel-in-progress: false
 
     env:
+      OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'apply' }}
+      CONFIRM_DESTROY: ${{ inputs.confirm_destroy }}
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
       ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TF_STATE_ACCOUNT: ${{ vars.AZURE_TF_STATE_ACCOUNT }}
-
+      TF_VAR_mysql_server_name: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
+      TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
+      TF_VAR_dr_identity_id: ${{ vars.AZURE_DR_IDENTITY_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -68,13 +91,48 @@ jobs:
         with:
           terraform_version: ${{ vars.TF_VERSION }}
 
+      - name: Validate operation and required configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            plan|apply|destroy-plan) ;;
+            destroy)
+              if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$CONFIRM_DESTROY" != true ]]; then
+                echo "ERROR: Manual destroy requires confirm_destroy=true."
+                exit 1
+              fi
+              ;;
+            *) echo "ERROR: Unknown operation."; exit 1 ;;
+          esac
+          for key in ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID TF_STATE_ACCOUNT TF_VAR_mysql_server_name TF_VAR_mysql_admin_password TF_VAR_dr_identity_id; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "ERROR: Missing configuration: $key"
+              exit 1
+            fi
+          done
+
       - name: Terraform Init
         run: |
           terraform init -input=false \
             -backend-config="storage_account_name=${TF_STATE_ACCOUNT}"
 
       - name: Terraform Plan
+        if: env.OPERATION == 'plan' || env.OPERATION == 'apply'
         run: terraform plan -input=false -lock-timeout=5m -out=tfplan
 
+      - name: Terraform Destroy Plan
+        if: env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
+        run: terraform plan -destroy -input=false -lock-timeout=5m -out=tfplan
+
       - name: Terraform Apply
+        if: env.OPERATION == 'apply'
         run: terraform apply -input=false -lock-timeout=5m tfplan
+
+      - name: Terraform Destroy
+        if: env.OPERATION == 'destroy' && env.CONFIRM_DESTROY == 'true'
+        run: terraform apply -input=false -lock-timeout=5m tfplan
+
+      - name: Remove local plan
+        if: always()
+        run: rm -f tfplan

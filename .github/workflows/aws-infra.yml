@@ -5,12 +5,20 @@ on:
     branches: [main]
     paths:
       - "infra/aws/**"
+      - "db/**"
+      - "functions/db_auto_failover/**"
+      - "tests/test_auto_failover.py"
+      - "k8s/bootstrap/**"
       - ".github/workflows/aws-infra.yml"
 
   push:
     branches: [main]
     paths:
       - "infra/aws/**"
+      - "db/**"
+      - "functions/db_auto_failover/**"
+      - "tests/test_auto_failover.py"
+      - "k8s/bootstrap/**"
       - ".github/workflows/aws-infra.yml"
 
   # 수동 실행 옵션
@@ -28,6 +36,7 @@ on:
           - destroy-plan
           - destroy
           - db-init
+          - argocd-init
 
       destroy_target:
         description: "Select destroy target"
@@ -87,6 +96,61 @@ jobs:
       - name: Terraform Validate
         run: terraform validate
 
+      # AWS Load Balancer Controller Terraform CI
+      - name: Terraform LBC Stage Init
+        working-directory: infra/aws/stages/lbc-release
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform LBC Stage Validate
+        working-directory: infra/aws/stages/lbc-release
+        run: terraform validate
+
+      # CloudFront Terraform CI
+      - name: Terraform CloudFront Stage Init
+        working-directory: infra/aws/stages/cloudfront
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform CloudFront Stage Validate
+        working-directory: infra/aws/stages/cloudfront
+        run: terraform validate
+
+      # Route 53 Terraform CI
+      - name: Terraform Service DNS Stage Init
+        working-directory: infra/aws/stages/service-dns
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform Service DNS Stage Validate
+        working-directory: infra/aws/stages/service-dns
+        run: terraform validate
+
+      # Shell Script 문법 검증 추가
+      - name: Validate Database Scripts
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash -n db/run-ddl.sh
+          bash -n db/init-rds.sh
+          bash -n db/run-replication.sh
+          bash -n db/init-replication.sh
+          bash -n db/was-account-common.sh
+          bash -n db/check-failover-state.sh
+          bash -n db/promote-replica.sh
+          bash -n db/run-failover.sh
+          bash -n db/run-failback.sh
+          bash -n db/failback-mysql.sh
+          bash -n db/install-db-monitoring.sh
+          python3 -m py_compile db/collect-db-metrics.py functions/db_auto_failover/handler.py
+          bash -n db/auto-failover-control.sh
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          bash -n tests/ha/snapshot.sh
+          bash -n tests/ha/mysql-failback.sh
+
+      - name: Validate EKS Bootstrap Scripts
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash -n k8s/bootstrap/install-argocd.sh
+          bash -n k8s/bootstrap/run-argocd-bootstrap.sh
+          bash -n infra/aws/scripts/terraform-stage.sh
+
   # ==========================================
   # CD: Terraform 자동 / 수동 배포 및 삭제
   # ==========================================
@@ -106,14 +170,21 @@ jobs:
       )
 
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
 
     env:
+      TF_VAR_enable_db_auto_failover: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}
+      TF_VAR_db_auto_failover_github_repository: ${{ github.repository }}
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_VAR_bastion_allowed_cidrs: ${{ vars.BASTION_ALLOWED_CIDRS }}
-
+      TF_VAR_enable_was_access: ${{ vars.ENABLE_WAS_ACCESS || 'false' }}
+      TF_VAR_eks_cluster_name: ${{ vars.EKS_CLUSTER_NAME }}
+      TF_VAR_cluster_name: ${{ vars.EKS_CLUSTER_NAME }}
+      TF_VAR_kubernetes_version: ${{ vars.EKS_KUBERNETES_VERSION }}
+      TF_VAR_api_access_cidrs: ${{ vars.EKS_API_ACCESS_CIDRS }}
+      TF_VAR_eks_admin_role_arn: ${{ vars.AWS_ROLE_ARN }}
     permissions:
       contents: read
       id-token: write
@@ -121,6 +192,7 @@ jobs:
     concurrency:
       group: terraform-aws
       cancel-in-progress: false
+      queue: max
 
     steps:
       # Destroy 실행 확인
@@ -133,6 +205,20 @@ jobs:
           echo "ERROR: Destroy confirmation is required."
           exit 1
 
+      - name: Validate Destroy Scope
+        if: >-
+          ${{
+            github.event_name == 'workflow_dispatch' &&
+            (
+              inputs.operation == 'destroy' ||
+              inputs.operation == 'destroy-plan'
+            ) &&
+            inputs.destroy_target != 'all'
+          }}
+        run: |
+          echo "ERROR: Only full infrastructure destroy is supported."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -140,18 +226,38 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
 
       - name: AWS OIDC Authentication
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: SOL-CI-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Terraform Init
         run: |
           terraform init -input=false \
             -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      - name: Protect active DB before infrastructure changes
+        if: >-
+          github.event_name == 'push' ||
+          inputs.operation == 'apply' ||
+          inputs.operation == 'destroy' ||
+          inputs.operation == 'db-init'
+        working-directory: ${{ github.workspace }}
+        run: bash db/check-failover-state.sh allow-bootstrap
+
+      - name: Disarm automatic DB failover before changes
+        if: >-
+          github.event_name == 'push' ||
+          inputs.operation == 'apply' ||
+          inputs.operation == 'destroy' ||
+          inputs.operation == 'db-init'
+        working-directory: ${{ github.workspace }}
+        run: bash db/auto-failover-control.sh disarm
 
       # ======================================
       # 일반 Plan
@@ -181,6 +287,61 @@ jobs:
             -lock-timeout=5m tfplan
 
       # ======================================
+      # Argo CD 자동 설치 도구 준비
+      # ======================================
+
+      - name: Setup EKS Bootstrap Tools
+        if: >-
+          ${{
+            success() &&
+            (
+              (
+                github.event_name == 'workflow_dispatch' &&
+                inputs.operation == 'destroy' &&
+                inputs.confirm_destroy
+              ) ||
+              (
+                vars.ENABLE_ARGOCD_BOOTSTRAP == 'true' &&
+                (
+                  steps.terraform_apply.outcome == 'success' ||
+                  inputs.operation == 'argocd-init'
+                )
+              )
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          curl -fsSL \
+            https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb \
+            -o /tmp/session-manager-plugin.deb
+
+          sudo dpkg -i /tmp/session-manager-plugin.deb
+
+          session-manager-plugin --version
+
+          kubectl version --client
+          helm version
+
+      # ======================================
+      # EKS Controller 및 ALB 사전 정리
+      # ======================================
+
+      - name: Cleanup EKS Add-ons
+        if: >-
+          ${{
+            success() &&
+            github.event_name == 'workflow_dispatch' &&
+            inputs.operation == 'destroy' &&
+            inputs.confirm_destroy
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+        run: |
+          bash k8s/bootstrap/run-argocd-bootstrap.sh destroy
+
+      # ======================================
       # 전체 삭제 계획
       # ======================================
 
@@ -191,28 +352,10 @@ jobs:
             inputs.operation == 'destroy-plan' ||
             inputs.operation == 'destroy'
           )
-        env:
-          DESTROY_TARGET: ${{ inputs.destroy_target }}
         run: |
-          case "$DESTROY_TARGET" in
-            all)
-              terraform plan -destroy -input=false \
-                -lock-timeout=5m \
-                -out=tfplan-destroy
-              ;;
-
-            module.network|module.eks|module.rds|module.ecr)
-              terraform plan -destroy -input=false \
-                -lock-timeout=5m \
-                -target="$DESTROY_TARGET" \
-                -out=tfplan-destroy
-              ;;
-
-            *)
-              echo "ERROR: Select a valid destroy target."
-              exit 1
-              ;;
-          esac
+          terraform plan -destroy -input=false \
+            -lock-timeout=5m \
+            -out=tfplan-destroy
 
       # ======================================
       # 전체 인프라 삭제
@@ -245,3 +388,82 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           bash db/run-ddl.sh
+
+      # ======================================
+      # MySQL Replication 초기화 및 검증
+      # ======================================
+
+      - name: Initialize MySQL Replication
+        if: >-
+          ${{
+            success() &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              (
+                github.event_name == 'workflow_dispatch' &&
+                inputs.operation == 'db-init'
+              )
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash db/run-replication.sh
+
+      # ======================================
+      # MySQL Monitoring Collector 설치
+      # ======================================
+
+      - name: Install DB Monitoring Collector
+        if: >-
+          ${{
+            success() &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              (
+                github.event_name == 'workflow_dispatch' &&
+                inputs.operation == 'db-init'
+              )
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          bash db/install-db-monitoring.sh
+
+      # ======================================
+      # EKS Controller 및 Argo CD 자동 설치
+      # ======================================
+
+      - name: Bootstrap EKS Add-ons and Argo CD
+        if: >-
+          ${{
+            success() &&
+            vars.ENABLE_ARGOCD_BOOTSTRAP == 'true' &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              inputs.operation == 'argocd-init'
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+        run: |
+          bash k8s/bootstrap/run-argocd-bootstrap.sh
+
+      - name: Arm automatic DB failover after successful initialization
+        if: >-
+          ${{
+            success() &&
+            (
+              steps.terraform_apply.outcome == 'success' ||
+              (github.event_name == 'workflow_dispatch' && inputs.operation == 'db-init')
+            )
+          }}
+        working-directory: ${{ github.workspace }}
+        env:
+          AUTO_FAILOVER_ENABLED: ${{ vars.ENABLE_DB_AUTO_FAILOVER || 'false' }}
+          AUTO_FAILOVER_ACCEPT_DATA_LOSS: ${{ vars.DB_AUTO_FAILOVER_ACCEPT_DATA_LOSS || 'false' }}
+          DB_AUTO_FAILOVER_GITHUB_TOKEN: ${{ secrets.DB_AUTO_FAILOVER_GITHUB_TOKEN }}
+        run: bash db/auto-failover-control.sh arm

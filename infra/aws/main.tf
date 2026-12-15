@@ -24,9 +24,10 @@ module "network" {
   private_db_subnet_tags  = var.private_db_subnet_tags
 
   # NAT / 라우팅
-  nat_gateway_mode   = var.nat_gateway_mode
-  nat_primary_az_key = var.nat_primary_az_key
-  default_route_cidr = var.default_route_cidr
+  nat_gateway_mode     = var.nat_gateway_mode
+  nat_primary_az_key   = var.nat_primary_az_key
+  default_route_cidr   = var.default_route_cidr
+  enable_mysql_replica = var.enable_mysql_replica
 
   # Security Group
   alb_allowed_cidrs            = var.alb_allowed_cidrs
@@ -39,16 +40,6 @@ module "network" {
   rds_additional_allowed_cidrs = var.rds_additional_allowed_cidrs
   egress_all_cidr              = var.egress_all_cidr
 }
-
-
-
-# =====================================
-# ECR(Elastic Container Registry)
-# =====================================
-module "ecr" {
-  source = "./modules/ecr"
-}
-
 
 
 # =====================================
@@ -94,7 +85,7 @@ module "rds" {
   source = "./modules/rds"
 
   # 기본 설정
-  identifier     = "soldesk-mysql"
+  identifier     = "sol-rds-mysql"
   engine_version = "8.4"
   instance_class = "db.t4g.micro"
 
@@ -106,6 +97,7 @@ module "rds" {
     module.network.private_db_subnet_ids
   )
 
+  # multi_az              = true
   availability_zone     = "ap-northeast-2a"
   rds_security_group_id = module.network.security_group_ids["rds"]
 
@@ -115,7 +107,7 @@ module "rds" {
   # 백업 및 삭제 설정
   backup_retention_period = 1
   deletion_protection     = false
-  skip_final_snapshot     = false
+  skip_final_snapshot     = true
 }
 
 
@@ -130,23 +122,62 @@ module "iam" {
   # Bastion 관련 설정
   bastion_rds_secret_arn = module.rds.db_secret_arn
 
-  # Cognito Lambda 관련 설정
-  cognito_user_pool_arn = module.cognito.user_pool_arn
+  # 신규 추가
+  bastion_rds_app_secret_arn = aws_secretsmanager_secret.primary_app.arn
+
 }
 
 
+
 #------------------------------------------------------------------------------
-# Cognito Module
+# AZ-c EC2 MySQL replica (training / manual failover)
+#  무료플랜 계정에서 RDS DB Multi-AZ를 지원하지 않으므로, 
+#  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
 #------------------------------------------------------------------------------
 
-module "cognito" {
-  source = "./modules/cognito"
+module "mysql_replica" {
+  count  = var.enable_mysql_replica ? 1 : 0
+  source = "./modules/mysql_replica"
 
-  name_prefix    = var.name_prefix
-  aws_region     = var.aws_region
-  aws_account_id = var.aws_account_id
+  name_prefix      = var.name_prefix
+  vpc_id           = module.network.vpc_id
+  subnet_id        = module.network.private_db_subnet_ids["c"]
+  bastion_sg_id    = module.network.security_group_ids["bastion"]
+  eks_node_sg_id   = module.network.security_group_ids["eks_node"]
+  rds_sg_id        = module.network.security_group_ids["rds"]
+  key_name         = var.bastion_key_name
+  instance_type    = var.mysql_replica_instance_type
+  root_volume_size = 20
+  db_port          = var.db_port
+  ssh_port         = var.bastion_ssh_port
+  mysql_image      = "mysql:8.4"
 
-  callback_urls = var.cognito_callback_urls
+  # RDS Mysql 데이터 복제를 위해 Root Module에서 변수 전달
+  rds_admin_secret_arn = module.rds.db_secret_arn
+  rds_app_secret_arn   = aws_secretsmanager_secret.primary_app.arn
 
-  lambda_role_arn = module.iam.cognito_lambda_role_arn
+  # DB Monitoring
+  rds_instance_arn          = module.rds.db_instance_arn
+  db_failover_parameter_arn = aws_ssm_parameter.db_failover_state.arn
+
+  # user_data requires completed NAT routing before instance launch.
+  depends_on = [module.network]
+}
+
+
+module "eks" {
+  source = "./modules/eks"
+
+  cluster_name       = var.cluster_name
+  kubernetes_version = var.kubernetes_version
+  api_access_cidrs   = var.api_access_cidrs
+
+  vpc_id             = module.network.vpc_id
+  private_subnet_ids = values(module.network.private_app_subnet_ids)
+
+  eks_node_security_group_id = module.network.security_group_ids["eks_node"]
+
+  eks_admin_role_arn = var.eks_admin_role_arn
+
+  bastion_security_group_id = module.network.security_group_ids["bastion"]
 }

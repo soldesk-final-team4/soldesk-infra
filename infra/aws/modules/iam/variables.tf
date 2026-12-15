@@ -8,11 +8,9 @@ variable "bastion_rds_secret_arn" {
 }
 
 
-#------------------------------------------------------------------------------
-# Cognito User Pool ARN
-#------------------------------------------------------------------------------
 
-variable "cognito_user_pool_arn" {
-  description = "Cognito User Pool ARN for Lambda IAM Policy"
+
+variable "bastion_rds_app_secret_arn" {
+  description = "RDS WAS application Secret ARN"
   type        = string
 }

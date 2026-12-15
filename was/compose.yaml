@@ -29,6 +29,10 @@ services:
     volumes:
       - demo-images:/app/media
     expose: ['8000']
+    networks:
+      default:
+        aliases:
+          - sol-was    
   web:
     build: ../web
     ports: ['127.0.0.1:8080:80']

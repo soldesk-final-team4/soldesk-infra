@@ -1,0 +1,4 @@
+# 저장소가 공개 상태이므로 암호화한 파일도 올리지 않는다
+inventory/group_vars/*/vault.yml
+.vault_pass
+*.retry
