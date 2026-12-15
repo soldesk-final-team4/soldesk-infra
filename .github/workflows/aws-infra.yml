@@ -185,6 +185,7 @@ jobs:
       TF_VAR_kubernetes_version: ${{ vars.EKS_KUBERNETES_VERSION }}
       TF_VAR_api_access_cidrs: ${{ vars.EKS_API_ACCESS_CIDRS }}
       TF_VAR_eks_admin_role_arn: ${{ vars.AWS_ROLE_ARN }}
+      TF_VAR_azure_gateway_public_ip: ${{ vars.AZURE_GATEWAY_PUBLIC_IP }}
     permissions:
       contents: read
       id-token: write
