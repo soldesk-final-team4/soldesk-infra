@@ -69,7 +69,17 @@ module "cluster" {
 
   node_security_group_name            = "${var.cluster_name}-ManagedNode-SG"
   node_security_group_use_name_prefix = false
-
+  # Worker Node 간 WEB Pod HTTP 통신 허용
+  node_security_group_additional_rules = {
+    ingress_self_web_http = {
+      description = "Allow HTTP traffic between EKS worker nodes"
+      protocol    = "tcp"
+      from_port   = 80
+      to_port     = 80
+      type        = "ingress"
+      self        = true
+    }
+  }
   addons = {
     vpc-cni = {
       before_compute = true
