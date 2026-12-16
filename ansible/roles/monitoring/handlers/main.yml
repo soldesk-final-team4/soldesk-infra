@@ -28,3 +28,9 @@
     project_src: "{{ monitoring_dir }}"
     services: [grafana]
     recreate: always
+
+- name: Recreate db-state
+  community.docker.docker_compose_v2:
+    project_src: "{{monitoring_dir}}"
+    services: [db-state]
+    recreate: always

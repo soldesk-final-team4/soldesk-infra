@@ -1,7 +1,7 @@
+#!/bin/bash
 # 역할 : 초기 데이터 적재 및 Replication
 # 실행위치 : EC2 MySQL
 
-#!/bin/bash
 set -euo pipefail
 umask 077
 
@@ -51,7 +51,7 @@ echo "Waiting for MySQL bootstrap..."
 
 READY=false
 
-for i in $(seq 1 120); do
+for _ in {1..120}; do
 
     if [ -f "$BOOTSTRAP" ] &&
        docker exec "$CONTAINER" mysql \
@@ -225,8 +225,9 @@ replica = version(sys.argv[2])
 if source[:2] != (8, 4) or replica[:2] != (8, 4):
     raise SystemExit("Expected MySQL 8.4 on both servers")
 
-if replica < source:
-    raise SystemExit("Replica MySQL version is older than RDS")
+if replica != source:
+    raise SystemExit(f"Failback requires matching patches. RDS={sys.argv[1]} EC2={sys.argv[2]}. "
+                     "Align the versions before initializing CDC. Do not downgrade a live server.")
 PY
 
 [ "$SOURCE_ID" != "$REPLICA_ID" ] ||
@@ -274,7 +275,7 @@ verify_replication() {
 
     HEALTHY=false
 
-    for i in $(seq 1 60); do
+    for _ in {1..60}; do
 
         STATUS=$(replica_mysql -e 'SHOW REPLICA STATUS\G')
 
@@ -549,6 +550,7 @@ rds_mysql -e "
 
 echo "Preparing replication credentials..."
 
+# shellcheck disable=SC2016
 VERSION_COUNT=$(sm list-secret-version-ids \
     --secret-id "$REPL_SECRET_ARN" \
     --query 'length(Versions || `[]`)' \

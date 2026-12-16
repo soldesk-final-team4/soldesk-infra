@@ -282,6 +282,18 @@ variable "cognito_callback_urls" {
 #  AZ-c에 EC2 MySQL standby를 만들어서 수동 장애조치(failover)용으로 사용한다.
 #------------------------------------------------------------------------------
 
+variable "mysql_engine_version" {
+  description = "Exact MySQL 8.4 patch for both RDS and the EC2 replica image"
+  type        = string
+  default     = "8.4.13"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^8\\.4\\.[0-9]+$", var.mysql_engine_version))
+    error_message = "Pin a full MySQL 8.4 patch supported by RDS and the official Docker image."
+  }
+}
+
 variable "enable_mysql_replica" {
   description = "Create EC2 MySQL standby and its DB-c NAT route"
   type        = bool

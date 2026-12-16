@@ -237,27 +237,19 @@ resource "aws_security_group" "rds" {
 }
 
 # --- 5-1. Inbound ------------------------------------------------------------
-# ALB: HTTPS 서비스 / HTTP는 HTTPS Redirect용
-resource "aws_vpc_security_group_ingress_rule" "alb_https" {
-  for_each = toset(var.alb_allowed_cidrs)
+# CloudFront Managed Prefix List
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
 
+# ALB: CloudFront HTTPS 요청만 허용
+resource "aws_vpc_security_group_ingress_rule" "alb_cloudfront_https" {
   security_group_id = aws_security_group.alb.id
-  description       = "HTTPS service"
+  description       = "Allow HTTPS from CloudFront only"
   ip_protocol       = "tcp"
   from_port         = var.alb_https_port
   to_port           = var.alb_https_port
-  cidr_ipv4         = each.value
-}
-
-resource "aws_vpc_security_group_ingress_rule" "alb_http" {
-  for_each = toset(var.alb_allowed_cidrs)
-
-  security_group_id = aws_security_group.alb.id
-  description       = "HTTPS redirect"
-  ip_protocol       = "tcp"
-  from_port         = var.alb_http_port
-  to_port           = var.alb_http_port
-  cidr_ipv4         = each.value
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
 }
 
 # Bastion: 지정한 공인 IP에서만 SSH (사용 시에만 허용 권장)

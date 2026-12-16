@@ -8,9 +8,14 @@ variable "identifier" {
 }
 
 variable "engine_version" {
-  description = "MySQL 엔진 버전"
+  description = "루트 모듈에서 EC2와 공유하는 MySQL 패치 버전"
   type        = string
-  default     = "8.4.13"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^8\\.4\\.[0-9]+$", var.engine_version))
+    error_message = "Specify the exact MySQL 8.4 patch version."
+  }
 }
 
 variable "instance_class" {

@@ -1,0 +1,49 @@
+
+services:
+
+  # ==========================================
+  # 01. WEB Container 설정
+  # ==========================================
+
+  sol-web:
+    image: "${WEB_IMAGE:?WEB_IMAGE required}"
+    container_name: sol-web
+
+    ports:
+      - "80:80"
+
+    depends_on:
+      - sol-was
+
+    restart: unless-stopped
+
+    networks:
+      - dr-net
+
+  # ==========================================
+  # 02. WAS Container 설정
+  # ==========================================
+
+  sol-was:
+    image: "${WAS_IMAGE:?WAS_IMAGE required}"
+    container_name: sol-was
+
+    expose:
+      - "8000"
+
+    env_file:
+      - path: .env.was
+        format: raw
+
+    restart: unless-stopped
+
+    networks:
+      - dr-net
+
+  # ==========================================
+  # 03. Docker 내부 네트워크 설정
+  # ==========================================
+
+networks:
+  dr-net:
+    driver: bridge

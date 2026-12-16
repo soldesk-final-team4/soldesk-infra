@@ -2,6 +2,7 @@
 # WAS Pod가 쓰는 IAM 권한 (EKS Pod Identity)
 # - S3: approved/* 이미지 읽기, 쓰기
 # - Secrets Manager: 앱용 DB Secret 읽기
+# - EventBridge: 예약 승인 이벤트 전송
 # 전제: 클러스터에 "EKS Pod Identity Agent" 애드온이 설치되어 있어야 한다.
 ###############################################################################
 
@@ -44,6 +45,12 @@ resource "aws_iam_role_policy" "was" {
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
         Resource = var.db_failover_state_parameter_arn
+      },
+      {
+        Sid      = "PublishReservationApprovalEvents"
+        Effect   = "Allow"
+        Action   = ["events:PutEvents"]
+        Resource = "arn:aws:events:ap-northeast-2:350353785437:event-bus/SOL-LAB-ReservationBus"
       },
     ]
   })

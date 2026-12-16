@@ -32,6 +32,7 @@ jobs:
     concurrency:
       group: terraform-aws
       cancel-in-progress: false
+      queue: max
 
     env:
       TF_VAR_aws_account_id: ${{ vars.AWS_ACCOUNT_ID }}

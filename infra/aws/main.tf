@@ -46,8 +46,8 @@ module "network" {
 # EC2 (Bastion)
 # =====================================
 module "ec2" {
-  source = "./modules/ec2"
-
+  source            = "./modules/ec2"
+  source_dest_check = false
   # EC2 기본 설정
   bastion_instance_name         = "SOL-bastion-EC2"
   bastion_instance_type         = var.bastion_instance_type
@@ -86,7 +86,7 @@ module "rds" {
 
   # 기본 설정
   identifier     = "sol-rds-mysql"
-  engine_version = "8.4"
+  engine_version = var.mysql_engine_version
   instance_class = "db.t4g.micro"
 
   db_name     = "soldining"
@@ -150,11 +150,15 @@ module "mysql_replica" {
   root_volume_size = 20
   db_port          = var.db_port
   ssh_port         = var.bastion_ssh_port
-  mysql_image      = "mysql:8.4"
+  mysql_image      = "mysql:${var.mysql_engine_version}"
 
   # RDS Mysql 데이터 복제를 위해 Root Module에서 변수 전달
   rds_admin_secret_arn = module.rds.db_secret_arn
   rds_app_secret_arn   = aws_secretsmanager_secret.primary_app.arn
+
+  # DB Monitoring
+  rds_instance_arn          = module.rds.db_instance_arn
+  db_failover_parameter_arn = aws_ssm_parameter.db_failover_state.arn
 
   # user_data requires completed NAT routing before instance launch.
   depends_on = [module.network]

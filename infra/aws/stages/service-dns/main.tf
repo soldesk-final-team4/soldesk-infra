@@ -1,21 +1,24 @@
 #------------------------------------------------------------------------------
-# AWS Load Balancer 조회
-#------------------------------------------------------------------------------
-# AWS Load Balancer Controller가 생성한 ALB를 이름으로 조회한다.
-
-data "aws_lb" "web" {
-  name = "SOL-Web-ALB"
-}
-
-#------------------------------------------------------------------------------
 # Variables
 #------------------------------------------------------------------------------
+
+# CloudFront Stage에서 생성된 DNS 주소 전달
+variable "cloudfront_domain_name" {
+  description = "현재 CloudFront Distribution DNS 주소"
+  type        = string
+}
+
+# CloudFront Alias 연결용 Hosted Zone ID 전달
+variable "cloudfront_hosted_zone_id" {
+  description = "CloudFront Hosted Zone ID"
+  type        = string
+}
 
 variable "evaluate_target_health" {
   description = "Route 53 Alias Target Health Evaluation"
   type        = bool
   nullable    = false
-  default     = true
+  default     = false
 }
 
 #------------------------------------------------------------------------------
@@ -28,12 +31,8 @@ resource "aws_route53_record" "web" {
   type    = "A"
 
   alias {
-    name                   = "dualstack.${trimprefix(data.aws_lb.web.dns_name, "dualstack.")}"
-    zone_id                = data.aws_lb.web.zone_id
+    name                   = var.cloudfront_domain_name
+    zone_id                = var.cloudfront_hosted_zone_id
     evaluate_target_health = var.evaluate_target_health
-  }
-
-  lifecycle {
-    prevent_destroy = true
   }
 }

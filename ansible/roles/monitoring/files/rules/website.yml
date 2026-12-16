@@ -1,18 +1,89 @@
 groups:
   - name: website
+    interval: 5s
     rules:
-      - alert: SiteProbeFailed
-        expr: probe_success{job="website"} == 0
-        for: 2m
-        labels:
+      - alert: SiteDown
+        expr: >-
+          probe_http_status_code{job="website",instance!~".*/api/.*"}
+          and on(instance) probe_success{job="website"} == 0
+          and on() probe_success{job="website",instance=~".*/api/health"} == 0
+        for: 15s
+        keep_firing_for: 30s
+        labels: &site
           severity: critical
+          cloud: aws
+          service: 웹사이트
+          title: 사이트 전체 중단
+          component: CloudFront · ALB · sol-web
         annotations:
-          summary: "{{ $labels.instance }} 응답 실패 (2분 이상)"
+          summary: >-
+            홈페이지와 API가 모두 실패.
+            {{ if eq $value 0.0 }}응답 없음(시간 초과, DNS, 인증서){{ else }}HTTP {{ $value }}{{ if or (eq $value 403.0) (eq $value 429.0) }}, WAF 차단 의심{{ else if ge $value 500.0 }}, 뒤쪽 서버가 응답하지 않음{{ end }}{{ end }}
+          impact: "사용자가 접속할 수 없음"
+          check: "브라우저로 접속 → ALB 대상 상태 → sol-web Pod. 접속이 되면 관제 서버 인터넷 확인"
+
+      - alert: HomepageDown
+        expr: >-
+          probe_http_status_code{job="website",instance!~".*/api/.*"}
+          and on(instance) probe_success{job="website"} == 0
+          and on() probe_success{job="website",instance=~".*/api/health"} == 1
+        for: 15s
+        keep_firing_for: 30s
+        labels:
+          <<: *site
+          title: 홈페이지 응답 실패
+          component: sol-web
+        annotations:
+          summary: "API는 정상, 홈페이지만 실패. {{ if eq $value 0.0 }}응답 없음{{ else }}HTTP {{ $value }}{{ end }}"
+          impact: "첫 화면이 열리지 않음"
+          check: "sol-web Pod 로그, CloudFront 캐시와 동작 설정"
+
+      - alert: ApiDown
+        expr: >-
+          probe_http_status_code{job="website",instance=~".*/api/health"}
+          and on(instance) probe_success{job="website"} == 0
+          and on() probe_success{job="website",instance!~".*/api/.*"} == 1
+        for: 15s
+        keep_firing_for: 30s
+        labels:
+          <<: *site
+          title: API 서버 중단
+          component: sol-was
+        annotations:
+          summary: "홈페이지는 정상, API만 실패. {{ if eq $value 0.0 }}응답 없음{{ else }}HTTP {{ $value }}{{ end }}"
+          impact: "로그인 정보, 식당 조회, 예약 불가"
+          check: "kubectl get pods -n sol-dining → sol-was Pod 로그"
+
+      - alert: DbConnectionDown
+        expr: >-
+          probe_http_status_code{job="website",instance=~".*/api/ready"}
+          and on(instance) probe_success{job="website"} == 0
+          and on() probe_success{job="website",instance=~".*/api/health"} == 1
+        for: 15s
+        keep_firing_for: 30s
+        labels:
+          <<: *site
+          service: DB
+          title: DB 연결 실패 또는 쓰기 불가
+          component: 앱 → DB
+        annotations:
+          summary: >-
+            API 서버는 정상, DB 점검만 실패.
+            {{ if eq $value 0.0 }}응답 없음{{ else }}HTTP {{ $value }}{{ end }},
+            DB 전환 상태 {{ with query "soldining_db_failover_state == 1" }}{{ . | first | label "state" }}{{ else }}확인 불가{{ end }}
+          impact: "식당 조회와 예약 저장 불가"
+          check: "DB 대시보드의 쓰기 상태와 RDS → 전환 중이면 완료될 때까지 대기"
 
       - alert: TlsCertificateExpiringSoon
-        expr: probe_ssl_earliest_cert_expiry{job="website"} - time() < 14 * 86400
+        expr: min(probe_ssl_earliest_cert_expiry{job="website"}) - time() < 14 * 86400
         for: 1h
         labels:
           severity: warning
+          cloud: aws
+          service: 웹사이트
+          title: 인증서 만료 임박
+          component: ACM 인증서
         annotations:
-          summary: "{{ $labels.instance }} 인증서 만료까지 14일 미만"
+          summary: "남은 기간 {{ $value | humanizeDuration }}"
+          impact: "만료되면 브라우저가 접속을 막음"
+          check: "ACM에서 soldeskdj.store 인증서의 자동 갱신 상태"

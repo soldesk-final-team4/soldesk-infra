@@ -18,9 +18,19 @@ spec:
           image: sol-was
           ports:
             - containerPort: 8000
+          env:
+            - name: RESERVATION_EVENT_BUS
+              value: SOL-LAB-ReservationBus
           envFrom:
             - configMapRef:
                 name: sol-was-config
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
           readinessProbe:
             httpGet:
               path: /api/ready # DB 연결(SELECT 1)까지 확인

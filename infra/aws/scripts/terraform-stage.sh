@@ -27,6 +27,11 @@ case "$STAGE" in
     TF_DIR="${ROOT_DIR}/infra/aws/stages/lbc-release"
     ;;
 
+  # CloudFront CDN 및 보안 리소스 관리
+  cloudfront)
+    TF_DIR="${ROOT_DIR}/infra/aws/stages/cloudfront"
+    ;;
+
   service-dns)
     TF_DIR="${ROOT_DIR}/infra/aws/stages/service-dns"
     ;;
@@ -85,12 +90,57 @@ terraform -chdir="$TF_DIR" init \
   -backend-config="bucket=${TF_STATE_BUCKET}"
 
 #------------------------------------------------------------------------------
+# CloudFront Destroy 대상 확인
+#------------------------------------------------------------------------------
+
+if [[ "$STAGE" == "cloudfront" && "$ACTION" == "destroy" ]]; then
+
+  MANAGED_COUNT="$(terraform -chdir="$TF_DIR" state pull |
+    jq -es '
+      if length == 0 then 0
+      elif length == 1 and (.[0].resources | type == "array") then
+        [.[0].resources[] |
+          select(.mode == "managed") |
+          .instances[]] | length
+      else error("Invalid Terraform state")
+      end
+    ')"
+
+  if [[ "$MANAGED_COUNT" == "0" ]]; then
+    echo "No managed CloudFront resources in state. Skipping destroy."
+    exit 0
+  fi
+
+  echo "CloudFront managed resource count: ${MANAGED_COUNT}"
+
+fi
+
+
+#------------------------------------------------------------------------------
+# CloudFront 실행 모드 설정
+#------------------------------------------------------------------------------
+
+MODE_ARGS=()
+
+if [[ "$STAGE" == "cloudfront" ]]; then
+
+  if [[ "$ACTION" == "destroy" ]]; then
+    MODE_ARGS+=("-var=destroy_mode=true")
+  else
+    MODE_ARGS+=("-var=destroy_mode=false")
+  fi
+
+fi
+
+
+#------------------------------------------------------------------------------
 # Terraform Plan
 #------------------------------------------------------------------------------
 
 if [[ "$ACTION" == "plan" ]]; then
 
   terraform -chdir="$TF_DIR" plan \
+    "${MODE_ARGS[@]}" \
     -input=false \
     -lock-timeout=5m
 
@@ -116,6 +166,7 @@ if [[ "$ACTION" == "destroy" ]]; then
 fi
 
 terraform -chdir="$TF_DIR" plan \
+    "${MODE_ARGS[@]}" \
   "${PLAN_ARGS[@]}" \
   -input=false \
   -lock-timeout=5m \

@@ -54,3 +54,9 @@ was/.local/
 
 # Onpremise deployment
 deploy.yml
+# DB automatic failover Lambda package
+infra/aws/db-auto-failover.zip
+dr/azure/.env
+dr/azure/.env.*
+dr/azure/__pycache__/
+dr/azure/*.pyc

@@ -10,6 +10,7 @@
     - alertmanager
     - blackbox
     - yace
+    - db-state
     - grafana/provisioning/datasources
     - grafana/provisioning/dashboards
     - grafana/dashboards
@@ -54,7 +55,16 @@
     group: root
     mode: "0600"
   no_log: true
-  notify: Recreate yace
+  notify:
+    - Recreate yace
+    - Recreate db-state
+
+- name: Copy the DB state script
+  ansible.builtin.copy:
+    src: db-state/db-state.sh
+    dest: "{{monitoring_dir}}/db-state/db-state.sh"
+    mode: "0644"
+  notify: Recreate db-state
 
 - name: Write the Compose file
   ansible.builtin.template:
