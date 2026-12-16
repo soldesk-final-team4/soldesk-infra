@@ -28,6 +28,11 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
   name = "Managed-AllViewer"
 }
 
+# 정적 콘텐츠 요청의 Host Header 전달
+data "aws_cloudfront_origin_request_policy" "host_header_only" {
+  name = "Managed-HostHeaderOnly"
+}
+
 
 #------------------------------------------------------------------------------
 # 2. S3 Origin Access Control (OAC)
@@ -400,6 +405,42 @@ resource "aws_cloudfront_distribution" "web" {
 
     # 지원 가능한 콘텐츠 자동 압축
     compress = true
+  }
+
+  #--------------------------------------------------------------------------
+  # 5-4-1. Static Web Assets Cache Behavior
+  #--------------------------------------------------------------------------
+  # CSS / JavaScript / Logo / SVG 글로벌 CDN 캐싱
+
+  dynamic "ordered_cache_behavior" {
+    for_each = [
+      "/assets/*",
+      "/styles.css",
+      "/app.js"
+    ]
+
+    content {
+      path_pattern     = ordered_cache_behavior.value
+      target_origin_id = "sol-web-alb-origin"
+
+      viewer_protocol_policy = "redirect-to-https"
+
+      allowed_methods = [
+        "GET",
+        "HEAD"
+      ]
+
+      cached_methods = [
+        "GET",
+        "HEAD"
+      ]
+
+      cache_policy_id = data.aws_cloudfront_cache_policy.optimized.id
+
+      origin_request_policy_id = data.aws_cloudfront_origin_request_policy.host_header_only.id
+
+      compress = true
+    }
   }
 
   #--------------------------------------------------------------------------
