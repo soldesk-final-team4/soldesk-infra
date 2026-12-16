@@ -71,7 +71,7 @@
             "id": 2,
             "type": "stat",
             "title": "운영 서비스 (soldeskdj.store)",
-            "description": "실제 주소가 지금 가리키는 클라우드. AWS 장애 시 Azure로 바뀐다",
+            "description": "실제 주소가 가리키는 클라우드와 서비스 상태. API · DB 점검이 약 40초 동안 계속 실패하면 장애로 표시한다",
             "datasource": {
                 "type": "prometheus",
                 "uid": "prometheus"
@@ -79,7 +79,7 @@
             "gridPos": {
                 "x": 0,
                 "y": 1,
-                "w": 16,
+                "w": 12,
                 "h": 4
             },
             "targets": [
@@ -90,7 +90,7 @@
                         "uid": "prometheus"
                     },
                     "editorMode": "code",
-                    "expr": "sol:service_cloud{route=\"service\"}",
+                    "expr": "sol:service_cloud{route=\"service\"} + on() 2 * (1 - max(max_over_time(probe_success{job=\"website\",instance=~\".*/api/ready\"}[40s])))",
                     "instant": true,
                     "range": false
                 }
@@ -117,10 +117,15 @@
                                     "color": "orange",
                                     "index": 1
                                 },
-                                "0": {
-                                    "text": "응답 없음",
+                                "3": {
+                                    "text": "AWS 장애",
                                     "color": "red",
                                     "index": 2
+                                },
+                                "4": {
+                                    "text": "Azure 장애",
+                                    "color": "red",
+                                    "index": 3
                                 }
                             }
                         }
@@ -166,9 +171,9 @@
                 "uid": "prometheus"
             },
             "gridPos": {
-                "x": 16,
+                "x": 12,
                 "y": 1,
-                "w": 8,
+                "w": 12,
                 "h": 4
             },
             "targets": [
