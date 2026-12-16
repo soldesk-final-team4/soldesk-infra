@@ -71,7 +71,7 @@
             "id": 2,
             "type": "stat",
             "title": "운영 서비스 (soldeskdj.store)",
-            "description": "CloudFront를 거쳐 응답하면 AWS, 아니면 Azure",
+            "description": "실제 주소가 지금 가리키는 클라우드. AWS 장애 시 Azure로 바뀐다",
             "datasource": {
                 "type": "prometheus",
                 "uid": "prometheus"
@@ -79,7 +79,7 @@
             "gridPos": {
                 "x": 0,
                 "y": 1,
-                "w": 8,
+                "w": 16,
                 "h": 4
             },
             "targets": [
@@ -91,95 +91,6 @@
                     },
                     "editorMode": "code",
                     "expr": "sol:service_cloud{route=\"service\"}",
-                    "instant": true,
-                    "range": false
-                }
-            ],
-            "fieldConfig": {
-                "defaults": {
-                    "unit": "none",
-                    "decimals": 0,
-                    "noValue": "확인 불가",
-                    "color": {
-                        "mode": "thresholds"
-                    },
-                    "mappings": [
-                        {
-                            "type": "value",
-                            "options": {
-                                "1": {
-                                    "text": "AWS",
-                                    "color": "green",
-                                    "index": 0
-                                },
-                                "2": {
-                                    "text": "Azure",
-                                    "color": "orange",
-                                    "index": 1
-                                },
-                                "0": {
-                                    "text": "응답 없음",
-                                    "color": "red",
-                                    "index": 2
-                                }
-                            }
-                        }
-                    ],
-                    "thresholds": {
-                        "mode": "absolute",
-                        "steps": [
-                            {
-                                "color": "gray",
-                                "value": null
-                            }
-                        ]
-                    }
-                },
-                "overrides": []
-            },
-            "options": {
-                "colorMode": "background",
-                "graphMode": "none",
-                "justifyMode": "center",
-                "orientation": "auto",
-                "textMode": "value",
-                "reduceOptions": {
-                    "calcs": [
-                        "lastNotNull"
-                    ],
-                    "fields": "",
-                    "values": false
-                },
-                "text": {
-                    "valueSize": 48,
-                    "titleSize": 14
-                }
-            }
-        },
-        {
-            "id": 3,
-            "type": "stat",
-            "title": "전환 시험 (failover-test)",
-            "description": "Route 53 장애 조치가 걸린 시험용 주소. 운영 서비스가 아니다",
-            "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-            },
-            "gridPos": {
-                "x": 8,
-                "y": 1,
-                "w": 8,
-                "h": 4
-            },
-            "targets": [
-                {
-                    "refId": "A",
-                    "datasource": {
-                        "type": "prometheus",
-                        "uid": "prometheus"
-                    },
-                    "editorMode": "code",
-                    "expr": "sol:service_cloud{route=\"failover-test\"}",
                     "instant": true,
                     "range": false
                 }

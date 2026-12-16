@@ -6,3 +6,19 @@ datasources:
     access: proxy
     url: http://prometheus:9090
     isDefault: true
+
+{% if monitoring_azure_enabled | bool %}
+
+  - name: Azure Monitor
+    uid: azure-monitor
+    type: grafana-azure-monitor-datasource
+    access: proxy
+    jsonData:
+      azureAuthType: clientsecret
+      cloudName: azuremonitor
+      tenantId: "{{ azure_tenant_id }}"
+      clientId: "{{ azure_client_id }}"
+      subscriptionId: "{{ azure_subscription_id }}"
+    secureJsonData:
+      clientSecret: $__file{/etc/grafana/secrets/azure_client_secret}
+{% endif %}
