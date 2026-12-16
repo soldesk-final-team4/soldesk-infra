@@ -32,7 +32,6 @@ env:
 
   TF_VAR_cloudfront_domain_name: "d3uzg8zi6qfz4p.cloudfront.net"
   TF_VAR_cloudfront_hosted_zone_id: "Z2FDTNDATAQYW2"
-  TF_VAR_azure_gateway_public_ip: "20.200.230.113"
 
   IAM_DIR: infra/aws/stages/ci-access
   DNS_DIR: infra/aws/stages/service-dns
@@ -80,6 +79,39 @@ jobs:
 
       - name: Verify AWS Identity
         run: aws sts get-caller-identity
+
+      # ======================================
+      # 03-1. Azure OIDC Authentication
+      # ======================================
+
+      - name: Azure OIDC Authentication
+        if: inputs.operation == 'plan' || (inputs.operation == 'import-dns' && inputs.confirm_import)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # ======================================
+      # 03-2. Get Azure Gateway Public IP
+      # ======================================
+
+      - name: Get Azure Gateway Public IP
+        if: inputs.operation == 'plan' || (inputs.operation == 'import-dns' && inputs.confirm_import)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          AZURE_IP=$(az network public-ip show \
+            --resource-group soldesk-rg \
+            --name SOL-DR-gw-pip \
+            --query ipAddress \
+            --output tsv)
+
+          python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$AZURE_IP"
+
+          echo "TF_VAR_azure_gateway_public_ip=$AZURE_IP" >> "$GITHUB_ENV"
+          echo "Azure Gateway Public IP: $AZURE_IP"
 
       # ======================================
       # 04. Terraform Backend Init
@@ -163,36 +195,42 @@ jobs:
           terraform -chdir="$DNS_DIR" import \
             -input=false -lock-timeout=5m \
             -var-file=live-settings.json \
+            -var="azure_gateway_public_ip=${TF_VAR_azure_gateway_public_ip}" \
             aws_route53_record.aws_health \
             Z021108911LKYR6GOH71L_aws-health.soldeskdj.store_A
 
           terraform -chdir="$DNS_DIR" import \
             -input=false -lock-timeout=5m \
             -var-file=live-settings.json \
+            -var="azure_gateway_public_ip=${TF_VAR_azure_gateway_public_ip}" \
             aws_route53_record.azure_health \
             Z021108911LKYR6GOH71L_azure-health.soldeskdj.store_A
 
           terraform -chdir="$DNS_DIR" import \
             -input=false -lock-timeout=5m \
             -var-file=live-settings.json \
+            -var="azure_gateway_public_ip=${TF_VAR_azure_gateway_public_ip}" \
             aws_route53_health_check.primary \
             b5a26f0d-10c0-5102-09e6-68ea66135e02
 
           terraform -chdir="$DNS_DIR" import \
             -input=false -lock-timeout=5m \
             -var-file=live-settings.json \
+            -var="azure_gateway_public_ip=${TF_VAR_azure_gateway_public_ip}" \
             aws_route53_health_check.secondary \
             0da26f59-0f68-5102-085c-084b5ba3483c
 
           terraform -chdir="$DNS_DIR" import \
             -input=false -lock-timeout=5m \
             -var-file=live-settings.json \
+            -var="azure_gateway_public_ip=${TF_VAR_azure_gateway_public_ip}" \
             aws_route53_record.test_primary \
             Z021108911LKYR6GOH71L_failover-test.soldeskdj.store_A_AWS-PRIMARY
 
           terraform -chdir="$DNS_DIR" import \
             -input=false -lock-timeout=5m \
             -var-file=live-settings.json \
+            -var="azure_gateway_public_ip=${TF_VAR_azure_gateway_public_ip}" \
             aws_route53_record.test_secondary \
             Z021108911LKYR6GOH71L_failover-test.soldeskdj.store_A_AZURE-SECONDARY
 
@@ -213,7 +251,8 @@ jobs:
           terraform -chdir="$DNS_DIR" plan \
             -input=false \
             -lock-timeout=5m \
-            -var-file=live-settings.json
+            -var-file=live-settings.json \
+            -var="azure_gateway_public_ip=${TF_VAR_azure_gateway_public_ip}"
 
       # ======================================
       # 11. Final State Check
