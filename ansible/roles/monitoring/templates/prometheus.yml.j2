@@ -53,3 +53,63 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: blackbox:9115
+
+  # 통합 대시보드용. WAF의 IP당 요청 제한에 들어가므로 30초 간격으로 둔다.
+  - job_name: aws-direct
+    scrape_interval: 30s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+{% for target in aws_probe_targets %}
+          - "{{ target }}"
+{% endfor %}
+        labels:
+          cloud: aws
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  - job_name: azure-website
+    scrape_interval: 15s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+{% for target in azure_probe_targets %}
+          - "{{ target }}"
+{% endfor %}
+        labels:
+          cloud: azure
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # 응답은 실패해도 된다. DNS가 가리키는 주소만 쓴다.
+  - job_name: failover-test
+    scrape_interval: 15s
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - "{{ failover_test_target }}"
+        labels:
+          cloud: multi
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
