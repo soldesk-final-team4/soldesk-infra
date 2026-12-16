@@ -69,9 +69,22 @@ jobs:
             fi
           done
 
-          [[ "$KEY_VAULT_NAME" =~ ^[a-zA-Z0-9-]+$ ]]
-          [[ "$IDENTITY_CLIENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
-          [[ "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]
+          if [[ ! "$KEY_VAULT_NAME" =~ ^[a-zA-Z0-9-]+$ ]]; then
+            echo "::error::Invalid AZURE_DR_KEY_VAULT_NAME"
+            exit 1
+          fi
+
+          if [[ ! "$IDENTITY_CLIENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::Invalid AZURE_DR_IDENTITY_CLIENT_ID"
+            exit 1
+          fi
+
+          if [[ ! "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Invalid image_tag format"
+            exit 1
+          fi
+
+          echo "Configuration validation: PASS"
 
       # ====================================
       # 06. 자동화 코드 문법 검증
