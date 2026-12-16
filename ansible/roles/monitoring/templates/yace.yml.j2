@@ -138,7 +138,8 @@ static:
         period: 60
         length: 600
         nilToZero: false
-        
+{% endfor %}
+    
   # Route 53 지표는 us-east-1에만 있다
 {% for id in route53_health_check_ids %}
   - name: route53_{{ loop.index }}
