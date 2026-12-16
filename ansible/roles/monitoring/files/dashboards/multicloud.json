@@ -79,7 +79,7 @@
             "gridPos": {
                 "x": 0,
                 "y": 1,
-                "w": 12,
+                "w": 8,
                 "h": 4
             },
             "targets": [
@@ -162,6 +162,90 @@
             }
         },
         {
+            "id": 3,
+            "type": "stat",
+            "title": "Azure 전환 준비",
+            "description": "AWS 장애 시 Azure로 넘길 수 있는지. Azure의 웹과 DB가 둘 다 정상이면 가능",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "gridPos": {
+                "x": 8,
+                "y": 1,
+                "w": 8,
+                "h": 4
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "prometheus"
+                    },
+                    "editorMode": "code",
+                    "expr": "min(max_over_time(probe_success{job=\"azure-website\",instance=~\".*/api/(health|ready)\"}[40s]))",
+                    "instant": true,
+                    "range": false
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "none",
+                    "decimals": 0,
+                    "noValue": "확인 불가",
+                    "color": {
+                        "mode": "thresholds"
+                    },
+                    "mappings": [
+                        {
+                            "type": "value",
+                            "options": {
+                                "0": {
+                                    "text": "불가",
+                                    "color": "red",
+                                    "index": 0
+                                },
+                                "1": {
+                                    "text": "가능",
+                                    "color": "green",
+                                    "index": 1
+                                }
+                            }
+                        }
+                    ],
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "gray",
+                                "value": null
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "colorMode": "background",
+                "graphMode": "none",
+                "justifyMode": "center",
+                "orientation": "auto",
+                "textMode": "value",
+                "reduceOptions": {
+                    "calcs": [
+                        "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                },
+                "text": {
+                    "valueSize": 48,
+                    "titleSize": 14
+                }
+            }
+        },
+        {
             "id": 4,
             "type": "stat",
             "title": "서비스 중단 시간 (선택한 기간)",
@@ -171,9 +255,9 @@
                 "uid": "prometheus"
             },
             "gridPos": {
-                "x": 12,
+                "x": 16,
                 "y": 1,
-                "w": 12,
+                "w": 8,
                 "h": 4
             },
             "targets": [
