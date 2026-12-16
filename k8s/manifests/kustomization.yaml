@@ -12,6 +12,8 @@ resources:
   - was-service.yaml
   - was-configmap.yaml
   - was-serviceaccount.yaml
+  - web-hpa.yaml
+  - was-hpa.yaml
 
 images:
   - name: sol-web
