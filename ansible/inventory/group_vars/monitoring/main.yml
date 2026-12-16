@@ -9,6 +9,25 @@ website_probe_targets:
   - https://soldeskdj.store/api/ready # DB 연결까지 확인
   - https://soldeskdj.store/api/health
 
+# 통합 대시보드의 AWS 상태. soldeskdj.store는 전환되면 Azure를 가리키므로 따로 본다.
+aws_probe_targets:
+  - https://aws-health.soldeskdj.store/api/health
+  - https://aws-health.soldeskdj.store/api/ready
+
+# Azure DR 상태. Azure 인증 없이 조회한다.
+azure_probe_targets:
+  - https://azure-health.soldeskdj.store/
+  - https://azure-health.soldeskdj.store/api/health
+  - https://azure-health.soldeskdj.store/api/ready
+
+# Route 53 장애 조치가 걸린 시험용 주소
+failover_test_target: http://failover-test.soldeskdj.store/
+
+# Route 53 헬스체크. 다시 만들면 ID가 바뀐다.
+route53_health_check_ids:
+  - b5a26f0d-10c0-5102-09e6-68ea66135e02 # AWS
+  - 0da26f59-0f68-5102-085c-084b5ba3483c # Azure
+
 slack_channel: "#sol-alerts"
 
 # Secret은 vault.yml에 둔다 (vault.yml.example 참고)

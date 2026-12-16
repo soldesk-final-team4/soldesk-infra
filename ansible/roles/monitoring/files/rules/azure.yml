@@ -1,0 +1,48 @@
+# 최근 30분 안에 정상이던 경우에만 알린다. 일부러 꺼 둔 동안 반복되지 않게 한다.
+groups:
+  - name: azure
+    rules:
+      - alert: AzureSiteDown
+        expr: >-
+          probe_success{job="azure-website",instance!~".*/api/.*"} == 0
+          and max_over_time(probe_success{job="azure-website"}[30m]) == 1
+        for: 30s
+        labels: &azure
+          severity: warning
+          service: Azure
+          title: Azure DR 홈페이지 응답 실패
+          component: Application Gateway · VM
+        annotations:
+          summary: "azure-health.soldeskdj.store가 응답하지 않음"
+          impact: "운영 서비스 영향 없음. AWS 장애 시 넘어갈 곳이 없음"
+          check: "Azure를 일부러 삭제했는지 → Gateway 백엔드 상태 → VM의 sol-web"
+
+      - alert: AzureApiDown
+        expr: >-
+          probe_success{job="azure-website",instance=~".*/api/health"} == 0
+          and max_over_time(probe_success{job="azure-website"}[30m]) == 1
+          and on() probe_success{job="azure-website",instance!~".*/api/.*"} == 1
+        for: 30s
+        labels:
+          <<: *azure
+          title: Azure DR API 서버 중단
+          component: sol-was (Azure VM)
+        annotations:
+          summary: "홈페이지는 정상, API만 실패"
+          impact: "운영 서비스 영향 없음. 전환해도 예약 불가"
+          check: "SOL-DR-app-vm에서 docker logs sol-was"
+
+      - alert: AzureDbNotReady
+        expr: >-
+          probe_success{job="azure-website",instance=~".*/api/ready"} == 0
+          and max_over_time(probe_success{job="azure-website"}[30m]) == 1
+          and on() probe_success{job="azure-website",instance=~".*/api/health"} == 1
+        for: 30s
+        labels:
+          <<: *azure
+          title: Azure DR DB 사용 불가
+          component: Azure MySQL
+        annotations:
+          summary: "API는 정상, DB 점검만 실패 (중지, 접속 실패 또는 읽기 전용)"
+          impact: "운영 서비스 영향 없음. 전환해도 예약 불가"
+          check: "Azure Portal의 MySQL 서버 상태와 read_only 설정"
