@@ -77,6 +77,9 @@ module "cluster" {
     kube-proxy             = {}
     coredns                = {}
     eks-pod-identity-agent = {}
+    metrics-server = {
+      addon_version = "v0.9.1-eksbuild.4"
+    }
   }
 
   eks_managed_node_groups = {
