@@ -79,6 +79,7 @@ services:
       - ./secrets/aws.env
     environment:
       DB_STATE_PARAMETER: "{{ monitoring_db_state_parameter }}"
+      DB_STATE_PARAMETER: "15"
     volumes:
       - ./db-state:/opt/db-state:ro,z
       - textfile:/textfile:z

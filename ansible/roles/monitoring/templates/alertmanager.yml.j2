@@ -1,12 +1,24 @@
-# Ansible이 관리한다. 직접 고치지 않는다.
 route:
   receiver: slack
   group_by:
     - alertname
     - severity
   group_wait: 5s
-  group_interval: 1m
+  group_interval: 15s
   repeat_interval: 1h
+
+# 원인 알림이 있으면 그 때문에 생긴 알림은 보내지 않는다.
+inhibit_rules:
+  - source_matchers: [alertname="SolDbRdsUnavailable"]
+    target_matchers: [alertname="SolDbRdsSqlDown"]
+  - source_matchers: [alertname="SolDbEc2ContainerDown"]
+    target_matchers: [alertname="SolDbEc2SqlDown"]
+  - source_matchers: [alertname=~"SolDbRdsUnavailable|SolDbRdsSqlDown|SolDbEc2ContainerDown|SolDbEc2SqlDown"]
+    target_matchers: [component="DB 복제"]
+  - source_matchers: [alertname="SolDbReplicationChannelMissing"]
+    target_matchers: [alertname=~"SolDbReplication(IoDown|SqlDown|Error|Unknown)"]
+  - source_matchers: [alertname=~"SolDbReplication(IoDown|SqlDown)"]
+    target_matchers: [alertname=~"SolDbReplication(Error|Lag.*)"]
 
 receivers:
   - name: slack
@@ -14,34 +26,39 @@ receivers:
       - api_url_file: /etc/alertmanager/secrets/slack_webhook_url
         channel: "{{ slack_channel }}"
         send_resolved: true
-        title_link: "{{ monitoring_grafana_url }}/d/sol-aws-overview?from=now-3h&to=now"
+        title_link: >-
+          {{ monitoring_grafana_url }}/d/{% raw %}{{ if eq .CommonLabels.service "DB" }}sol-database-ha{{ else }}sol-aws-overview{{ end }}{% endraw %}?from=now-1h&to=now
         actions:
           - type: button
             text: "서비스 현황"
-            url: "{{ monitoring_grafana_url }}/d/sol-aws-overview?from=now-3h&to=now"
+            url: "{{ monitoring_grafana_url }}/d/sol-aws-overview?from=now-1h&to=now"
           - type: button
             text: "DB 통합 모니터링"
-            url: "{{ monitoring_grafana_url }}/d/sol-database-ha?from=now-3h&to=now"
+            url: "{{ monitoring_grafana_url }}/d/sol-database-ha?from=now-1h&to=now"
 
 {% raw %}
-        title: >-
-          [{{ .Status | toUpper }}]
-          [{{ .CommonLabels.severity | toUpper }}]
-          {{ .CommonLabels.alertname }}
+        title: &title >-
+          {{ if eq .Status "resolved" }}[복구]{{ else if eq .CommonLabels.severity "critical" }}[장애]{{ else }}[경고]{{ end }}
+          {{ or .CommonLabels.title .CommonLabels.alertname }}{{ if gt (len .Alerts) 1 }} ({{ len .Alerts }}건){{ end }}
+        fallback: *title
 
         color: '{{ if eq .Status "resolved" }}good{{ else if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}'
 
-        # Slack은 attachment의 text가 700자 이상이거나 줄바꿈이 5개 이상이면
-        # "자세히 표시"로 접는다. 알림 1개를 4줄(줄바꿈 3개)로 줄여 접히지 않게 한다.
-        # 심각도·상태는 제목에 이미 있으므로 본문에서 뺐다.
+        # 줄바꿈이 5개 이상이면 Slack이 "자세히 표시"로 접는다.
         text: |-
-          {{- range $i, $a := .Alerts -}}
-          {{- if $i }}
-
+          {{- range .Alerts -}}
+          *내용:* {{ or .Annotations.summary .Labels.instance }}
           {{ end -}}
-          *알림:* {{ $a.Annotations.summary }}
-          *상세:* {{ or $a.Annotations.description "-" }}
-          *대상:* {{ or $a.Labels.cloud "N/A" }} · {{ or $a.Labels.service "N/A" }} · {{ or $a.Labels.component "N/A" }}
-          *시각:* {{ $a.StartsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }}{{ if eq $a.Status "resolved" }} → 복구 {{ $a.EndsAt | tz "Asia/Seoul" | date "2006-01-02 15:04:05" }}{{ end }}
+          {{- with index .Alerts 0 -}}
+          {{- if ne .Status "resolved" -}}
+          {{- with .Annotations.impact -}}
+          *영향:* {{ . }}
+          {{ end -}}
+          {{- with .Annotations.check -}}
+          *확인:* {{ . }}
+          {{ end -}}
+          {{- end -}}
+          *위치:* {{ or .Labels.component .Labels.service "-" }}  |  *발생:* {{ .StartsAt | tz "Asia/Seoul" | date "01-02 15:04:05" }}
+          {{- if eq .Status "resolved" }} → *복구:* {{ .EndsAt | tz "Asia/Seoul" | date "15:04:05" }} ({{ (.EndsAt.Sub .StartsAt).Truncate 1000000000 }}){{ end }}
           {{- end }}
 {% endraw %}

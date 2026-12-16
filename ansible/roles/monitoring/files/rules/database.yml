@@ -4,32 +4,42 @@ groups:
       # 평상시는 NORMAL(앱이 RDS 사용)
       - alert: DbNotOnPrimary
         expr: soldining_db_failover_state{state=~"EC2_PRIMARY|RECOVERING_RDS"} == 1
-        for: 1m
-        keep_firing_for: 3m
-        labels:
+        keep_firing_for: 1m
+        labels: &db
           severity: warning
           cloud: aws
+          service: DB
+          title: EC2 MySQL로 전환된 상태
+          component: DB 전환
         annotations:
-          summary: "DB가 평상시 상태가 아님: {{ $labels.state }} (EC2_PRIMARY = EC2 MySQL 사용 중)"
+          summary: "전환 상태 {{ $labels.state }}. 앱이 RDS 대신 EC2 MySQL을 사용 중"
+          impact: "서비스는 정상이나 예비 DB가 없음"
+          check: "RDS를 복구한 뒤 페일백 워크플로 실행"
 
       - alert: DbSwitchInProgress
         expr: soldining_db_failover_state{state=~"FAILING_OVER|FAILING_BACK|UNKNOWN"} == 1
-        keep_firing_for: 3m
+        keep_firing_for: 1m
         labels:
+          <<: *db
           severity: critical
-          cloud: aws
+          title: DB 전환 중 (API 중단)
         annotations:
-          summary: "API가 DB 요청을 거부하는 상태: {{ $labels.state }}"
+          summary: "전환 상태 {{ $labels.state }}. API가 DB 요청을 거부함"
+          impact: "식당 조회와 예약 저장 불가"
+          check: "GitHub Actions의 전환 워크플로가 진행 중인지, 실패했는지 확인"
 
       # 조회 실패, db-state 컨테이너 중단(파일이 갱신 안 됨), 지표 없음
       - alert: DbStateUnreadable
         expr: >-
           soldining_db_state_read_success == 0
-          or time() - node_textfile_mtime_seconds{file=~".*db_state.prom"} > 300
+          or time() - node_textfile_mtime_seconds{file=~".*db_state.prom"} > 120
           or absent(soldining_db_state_read_success)
-        for: 5m
+        for: 2m
         labels:
-          severity: warning
-          cloud: aws
+          <<: *db
+          title: DB 전환 상태 확인 불가
+          component: 관제 (db-state)
         annotations:
-          summary: "액티브 DB 상태를 확인할 수 없음 (db-state 로그와 AWS 권한 확인)"
+          summary: "SSM에서 DB 전환 상태를 읽지 못함"
+          impact: "서비스 영향 없음. DB 전환이 일어나도 알 수 없음"
+          check: "Monitoring VM에서 db-state 컨테이너 로그와 AWS 키"
