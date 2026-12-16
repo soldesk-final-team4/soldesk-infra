@@ -19,7 +19,7 @@ spec:
     server: https://kubernetes.default.svc
     namespace: sol-dining
 
-  # CloudFront Origin 검증용 Ingress 설정 유지
+  # CloudFront Origin 및 HPA 설정 유지
   ignoreDifferences:
     - group: networking.k8s.io
       kind: Ingress
@@ -27,6 +27,20 @@ spec:
       namespace: sol-dining
       jsonPointers:
         - /metadata/annotations/alb.ingress.kubernetes.io~1conditions.sol-web
+
+    - group: apps
+      kind: Deployment
+      name: sol-web
+      namespace: sol-dining
+      jsonPointers:
+        - /spec/replicas
+
+    - group: apps
+      kind: Deployment
+      name: sol-was
+      namespace: sol-dining
+      jsonPointers:
+        - /spec/replicas
 
   # GitOps 자동 동기화
   syncPolicy:
