@@ -73,7 +73,7 @@ jobs:
       cancel-in-progress: false
 
     env:
-      OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'apply' }}
+      OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'plan' }}
       CONFIRM_DESTROY: ${{ inputs.confirm_destroy }}
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
@@ -84,6 +84,7 @@ jobs:
 
       TF_VAR_mysql_server_name: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
       TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
+      TF_VAR_aws_rds_private_ip: ${{ vars.AWS_RDS_PRIVATE_IP }}
       TF_VAR_dr_identity_id: ${{ vars.AZURE_DR_IDENTITY_ID }}
 
       # Azure DR TLS Configuration
@@ -118,6 +119,7 @@ jobs:
             TF_STATE_ACCOUNT \
             TF_VAR_mysql_server_name \
             TF_VAR_mysql_admin_password \
+            TF_VAR_aws_rds_private_ip \
             TF_VAR_dr_identity_id \
             TF_VAR_dr_tls_pfx_password \
             TF_VAR_dr_https_frontend_port_name \
@@ -179,7 +181,7 @@ jobs:
         run: terraform plan -destroy -input=false -lock-timeout=5m -out=tfplan
 
       - name: Terraform Apply
-        if: env.OPERATION == 'apply'
+        if: ${{ github.event_name == 'workflow_dispatch' && env.OPERATION == 'apply' }}
         run: terraform apply -input=false -lock-timeout=5m tfplan
 
       - name: Terraform Destroy

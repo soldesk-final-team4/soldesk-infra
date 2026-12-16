@@ -1,0 +1,57 @@
+variable "aws_rds_private_ip" {
+  description = "10.10.21.163"
+  type        = string
+}
+
+locals {
+  aws_rds_destination = "${var.aws_rds_private_ip}/32"
+}
+
+resource "azurerm_route_table" "db_dr" {
+  name                          = "SOL-db-dr-rt"
+  location                      = var.location
+  resource_group_name           = var.resource_group_name
+  bgp_route_propagation_enabled = true
+}
+
+resource "azurerm_route" "aws_rds_live" {
+  name                   = "aws-rds-via-sol-dr-app"
+  resource_group_name    = var.resource_group_name
+  route_table_name       = azurerm_route_table.db_dr.name
+  address_prefix         = local.aws_rds_destination
+  next_hop_type          = "VirtualAppliance"
+  next_hop_in_ip_address = azurerm_network_interface.dr_app.private_ip_address
+}
+
+resource "azurerm_subnet_route_table_association" "db_dr" {
+  subnet_id      = azurerm_subnet.this["db"].id
+  route_table_id = azurerm_route_table.db_dr.id
+}
+
+resource "azurerm_network_security_rule" "db_to_aws_rds" {
+  name                        = "Allow-MySQL-To-AWS-RDS"
+  priority                    = 100
+  direction                   = "Outbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "3306"
+  source_address_prefix       = local.subnets.db
+  destination_address_prefix  = local.aws_rds_destination
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["app"].name
+}
+
+resource "azurerm_network_security_rule" "app_rds_transit" {
+  name                        = "Allow-DB-to-RDS-Transit"
+  priority                    = 313
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "3306"
+  source_address_prefix       = local.subnets.db
+  destination_address_prefix  = local.aws_rds_destination
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["app"].name
+}
