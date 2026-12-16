@@ -14,6 +14,15 @@ on:
       - ".github/workflows/azure-infra.yml"
 
   workflow_dispatch:
+    inputs:
+      operation:
+        description: "Terraform 작업"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
 
 permissions:
   contents: read
@@ -61,7 +70,12 @@ jobs:
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TF_STATE_ACCOUNT: ${{ vars.AZURE_TF_STATE_ACCOUNT }}
       TF_VAR_mysql_server_name: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
-      TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
+      TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD
+      TF_VAR_aws_rds_private_ip: ${{ vars.AWS_RDS_PRIVATE_IP }}
+      TF_VAR_dr_https_frontend_port_name: ${{ vars.AZURE_DR_HTTPS_FRONTEND_PORT_NAME }}
+      TF_VAR_dr_https_require_sni: ${{ vars.AZURE_DR_HTTPS_REQUIRE_SNI }}
+      TF_VAR_dr_identity_id: ${{ vars.AZURE_DR_IDENTITY_ID }}
+      TF_VAR_dr_tls_pfx_password: ${{ secrets.AZURE_DR_TLS_PFX_PASSWORD }} }}
     steps:
       - uses: actions/checkout@v4
 
@@ -78,4 +92,5 @@ jobs:
         run: terraform plan -input=false -lock-timeout=5m -out=tfplan
 
       - name: Terraform Apply
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.operation == 'apply' }}
         run: terraform apply -input=false -lock-timeout=5m tfplan
