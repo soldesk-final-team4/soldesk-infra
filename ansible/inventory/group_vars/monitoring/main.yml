@@ -35,3 +35,9 @@ slack_webhook_url: "{{ vault_slack_webhook_url }}"
 grafana_admin_password: "{{ vault_grafana_admin_password }}"
 aws_access_key_id: "{{ vault_aws_access_key_id }}"
 aws_secret_access_key: "{{ vault_aws_secret_access_key }}"
+
+# Azure Monitor 조회용 앱 등록. 값은 vault.yml에 둔다.
+azure_subscription_id: 06163644-fc25-4087-9e04-29dcb55e1d92
+azure_tenant_id: "{{ vault_azure_tenant_id | default('') }}"
+azure_client_id: "{{ vault_azure_client_id | default('') }}"
+azure_client_secret: "{{ vault_azure_client_secret | default('') }}"
