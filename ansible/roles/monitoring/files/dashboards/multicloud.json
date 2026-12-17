@@ -517,7 +517,7 @@
                         "uid": "prometheus"
                     },
                     "editorMode": "code",
-                    "expr": "aws_route53_health_check_status_minimum{dimension_HealthCheckId=\"b5a26f0d-10c0-5102-09e6-68ea66135e02\"}",
+                    "expr": "aws_route53_health_check_status_minimum{name=\"route53_1\"}",
                     "instant": true,
                     "range": false
                 }
@@ -769,7 +769,7 @@
                         "uid": "prometheus"
                     },
                     "editorMode": "code",
-                    "expr": "aws_route53_health_check_status_minimum{dimension_HealthCheckId=\"0da26f59-0f68-5102-085c-084b5ba3483c\"}",
+                    "expr": "aws_route53_health_check_status_minimum{name=\"route53_2\"}",
                     "instant": true,
                     "range": false
                 }
