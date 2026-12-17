@@ -35,9 +35,9 @@ receivers:
           - type: button
             text: "DB 통합 모니터링"
             url: "{{ monitoring_grafana_url }}/d/sol-database-ha?from=now-1h&to=now"
-            - type: button
-              text: "AWS · Azure 통합"
-              url: "{{ monitoring_grafana_url }}/d/sol-multicloud?from=now-1h&to=now"
+          - type: button
+            text: "AWS · Azure 통합"
+            url: "{{ monitoring_grafana_url }}/d/sol-multicloud?from=now-1h&to=now"
 
 {% raw %}
         title: &title >-
