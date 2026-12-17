@@ -133,3 +133,9 @@
     src: dashboards/
     dest: "{{ monitoring_dir }}/grafana/dashboards/"
     mode: "0644"
+
+# copy는 저장소에서 지운 파일을 서버에서 지우지 않는다.
+- name: Remove the retired Azure DR dashboard
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/grafana/dashboards/azure-dashboard.json"
+    state: absent

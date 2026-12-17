@@ -35,15 +35,6 @@
             "targetBlank": false,
             "includeVars": false,
             "keepTime": true
-        },
-        {
-            "type": "link",
-            "title": "Azure 상세",
-            "url": "/d/sol-azure-dr",
-            "icon": "dashboard",
-            "targetBlank": false,
-            "includeVars": false,
-            "keepTime": true
         }
     ],
     "templating": {
