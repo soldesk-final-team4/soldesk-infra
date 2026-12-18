@@ -90,6 +90,14 @@ resource "azurerm_subnet_network_security_group_association" "this" {
   network_security_group_id = (
     azurerm_network_security_group.this[each.key].id
   )
+
+  # Ingress 관리/웹 규칙을 만든 후 NSG 연결.
+  # Destroy에서는 연결 해제 후 규칙을 삭제한다.
+  # for_each 전체에 공통으로 적용되지만 신규 리소스는 생성하지 않는다.
+  depends_on = [
+    azurerm_network_security_rule.allow_gateway_manager,
+    azurerm_network_security_rule.allow_web_from_internet,
+  ]
 }
 
 # ==========================================

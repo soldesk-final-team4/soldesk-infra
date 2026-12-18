@@ -50,6 +50,14 @@ resource "azurerm_application_gateway" "dr" {
   location            = var.location
   resource_group_name = var.resource_group_name
 
+  # 필수 Ingress NSG 규칙 및 연결 완료 후 Gateway 생성.
+  # Destroy에서는 Gateway 삭제가 끝날 때까지 필수 규칙을 유지한다.
+  depends_on = [
+    azurerm_subnet_network_security_group_association.this["ingress"],
+    azurerm_network_security_rule.allow_gateway_manager,
+    azurerm_network_security_rule.allow_web_from_internet,
+  ]
+
   # Gateway 가용성 영역
   zones = ["1", "2", "3"]
 

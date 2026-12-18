@@ -139,6 +139,71 @@ jobs:
               ;;
           esac
 
+      # Terraform 밖에서 생성된 Bastion 때문에 부분 Destroy가 발생하지 않도록
+      # 실제 리소스를 읽기 전용으로 검사한다. 자동 삭제는 하지 않는다.
+      - name: Azure Login for Destroy Preflight
+        if: env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check external Bastion before destroy
+        if: env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # infra/azure/variables.tf 및 main.tf의 프로젝트 기본값과 일치
+          RG="soldesk-rg"
+          VNET_ID="/subscriptions/${ARM_SUBSCRIPTION_ID}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/SOL-vnet"
+
+          BASTION_IDS=$(az resource list \
+            --subscription "$ARM_SUBSCRIPTION_ID" \
+            --resource-group "$RG" \
+            --resource-type Microsoft.Network/bastionHosts \
+            --query '[].id' --output tsv --only-show-errors)
+
+          BLOCKED=false
+          if [[ -n "$BASTION_IDS" ]]; then
+            while IFS= read -r BASTION_ID; do
+              [[ -n "$BASTION_ID" ]] || continue
+
+              # 실제 오류에서 확인된 Bastion 이름 및 같은 VNet에 연결된
+              # 리소스 그룹 내 다른 Bastion도 확인한다.
+              NAME="${BASTION_ID##*/}"
+              if [[ "${NAME,,}" == "sol-vnet-bastion" ]]; then
+                LINKED=true
+              else
+                DETAILS=$(az resource show --ids "$BASTION_ID" \
+                  --subscription "$ARM_SUBSCRIPTION_ID" \
+                  --output json --only-show-errors)
+                LINKED=$(jq -r --arg v "${VNET_ID,,}" '
+                  [
+                    (.properties.virtualNetwork.id // ""),
+                    (.properties.ipConfigurations[]?.properties.subnet.id // "")
+                  ]
+                  | any(.[]; (ascii_downcase == $v) or
+                              (ascii_downcase | startswith($v + "/subnets/")))
+                ' <<< "$DETAILS")
+              fi
+
+              if [[ "$LINKED" == true ]]; then
+                echo "::error::External Bastion blocks SOL-vnet deletion: $BASTION_ID"
+                BLOCKED=true
+              fi
+            done <<< "$BASTION_IDS"
+          fi
+
+          if [[ "$BLOCKED" == true ]]; then
+            echo "Inspect and remove the dedicated Bastion only after confirming it is not shared."
+            echo "No Terraform destroy was started by this run."
+            exit 1
+          fi
+
+          echo "Bastion preflight: PASS (no blocking Bastion found in $RG)"
+
       - name: Prepare Azure DR TLS Certificate
         shell: bash
         env:
