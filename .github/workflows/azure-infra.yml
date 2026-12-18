@@ -73,6 +73,8 @@ jobs:
 
   cd:
     name: Terraform CD
+    outputs:
+      network_ready: ${{ steps.network_ready.outputs.ready }}
     needs: ci
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -182,6 +184,7 @@ jobs:
           allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
 
       - name: Resolve live AWS RDS private IPv4
+        id: live_rds
         if: env.OPERATION == 'plan' || env.OPERATION == 'apply' || env.OPERATION == 'sync-rds-plan' || env.OPERATION == 'sync-rds'
         shell: bash
         run: |
@@ -191,6 +194,7 @@ jobs:
           ip=$(bash scripts/resolve-aws-rds-ip.sh "$mode")
           if [[ -n "$ip" ]]; then
             echo "TF_VAR_aws_rds_private_ip=$ip" >> "$GITHUB_ENV"
+            echo "found=true" >> "$GITHUB_OUTPUT"
             echo "Live AWS RDS private IP: $ip"
           else
             echo "No RDS yet: Azure cross-cloud route creation deferred."
@@ -324,6 +328,16 @@ jobs:
         run: bash scripts/sync-keyvault-network.sh add
 
       # Use a saved plan and refuse any non-route/NSG create or update and all deletions.
+      - name: Require the current Azure VM before scoped sync
+        if: env.OPERATION == 'sync-rds' || env.OPERATION == 'sync-rds-plan'
+        run: |
+          set -euo pipefail
+          vms=$(az vm list -g soldesk-rg --query "[?name=='SOL-DR-app-vm'].provisioningState" -o json)
+          jq -e '. == ["Succeeded"]' <<< "$vms" >/dev/null || {
+            echo "::error::SOL-DR-app-vm absent or provisioning. Complete Azure apply first, then retry sync-rds."
+            exit 1
+          }
+
       - name: Plan scoped RDS route synchronization
         if: env.OPERATION == 'sync-rds' || env.OPERATION == 'sync-rds-plan'
         shell: bash
@@ -340,6 +354,14 @@ jobs:
         if: env.OPERATION == 'sync-rds'
         run: terraform apply -input=false -lock-timeout=5m tfplan-rds
 
+      - name: Prepare DR only after an applied plan with a live source
+        id: network_ready
+        if: >-
+          success() && steps.live_rds.outputs.found == 'true' &&
+          (env.OPERATION == 'sync-rds' ||
+           (github.event_name == 'workflow_dispatch' && env.OPERATION == 'apply'))
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Remove APP Subnet rule from persistent Key Vault
         if: env.OPERATION == 'destroy' && env.CONFIRM_DESTROY == 'true'
         shell: bash
@@ -355,3 +377,15 @@ jobs:
         run: |
           rm -f tfplan tfplan-rds
           rm -f "${RUNNER_TEMP}/sol-dr-tls.pfx"
+
+  prepare-dr:
+    needs: cd
+    if: needs.cd.result == 'success' && needs.cd.outputs.network_ready == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/azure-replication.yml
+    with:
+      operation: repair-network
+      daily: true
+    secrets: inherit

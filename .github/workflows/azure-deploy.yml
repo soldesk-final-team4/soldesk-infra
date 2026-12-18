@@ -238,6 +238,7 @@ jobs:
       # ====================================
 
       - name: Deploy WEB and WAS to Azure VM
+        id: azure_vm_deploy
         shell: bash
         run: |
           set -euo pipefail
@@ -279,6 +280,12 @@ jobs:
 
           print("Azure DR remote deployment: PASS")
           PY
+
+      - name: Diagnose failed Azure-to-RDS path
+        if: failure() && steps.azure_vm_deploy.outcome == 'failure'
+        env:
+          TS_ROUTES_READ_TOKEN: ${{ secrets.TS_ROUTES_READ_TOKEN }}
+        run: bash dr/azure/dr.sh check-network
 
       # ====================================
       # 11. 배포 완료

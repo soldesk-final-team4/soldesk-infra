@@ -4,9 +4,10 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
+  check-network) exec python3 dr/azure/check_rds_path.py ;;
   repair-router|repair-network) exec bash "dr/azure/$1.sh" ;;
   verify|bootstrap-empty) ;;
-  *) echo 'Usage: bash dr/azure/dr.sh repair-router|repair-network|bootstrap-empty|verify' >&2; exit 2 ;;
+  *) echo 'Usage: bash dr/azure/dr.sh check-network|repair-router|repair-network|bootstrap-empty|verify' >&2; exit 2 ;;
 esac
 tools=$(mktemp -d)
 trap 'rm -rf "$tools"' EXIT

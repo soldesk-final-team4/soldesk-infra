@@ -10,6 +10,16 @@ id=$(aws ec2 describe-instances --filters Name=tag:Name,Values=SOL-bastion-EC2 \
   --output json | jq -er 'if length == 1 then .[0] else error("Expected one bastion") end')
 [[ $id =~ ^i-[a-f0-9]+$ ]]
 echo "Target: $id"
+# Do not race the first boot script or send a command to an offline prior instance.
+online=false
+for _ in {1..18}; do
+  if aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$id" --output json |
+      jq -e --arg id "$id" 'any(.InstanceInformationList[]; .InstanceId==$id and .PingStatus=="Online")' >/dev/null; then
+    online=true; break
+  fi
+  sleep 10
+done
+[[ "$online" == true ]] || { echo 'SSM agent unavailable on current bastion' >&2; exit 1; }
 dir=infra/aws/modules/ec2
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -18,12 +28,30 @@ trap 'rm -rf "$tmp"' EXIT
 #!/bin/bash
 set -euo pipefail
 umask 077
+if command -v cloud-init >/dev/null; then
+  rc=0
+  timeout 240 cloud-init status --wait >/dev/null 2>&1 || rc=$?
+  if [[ $rc == 124 ]]; then echo SOL_ROUTER_CLOUD_INIT_TIMEOUT; exit 1; fi
+fi
 command -v jq >/dev/null || dnf install -y jq
-if command -v tailscale >/dev/null && systemctl is-active --quiet tailscaled; then
-  state=$(tailscale status --json 2>/dev/null || true)
+if command -v tailscale >/dev/null; then
+  systemctl enable --now tailscaled
+  for _ in {1..15}; do
+    state=$(tailscale status --json 2>/dev/null || true)
+    backend=$(jq -r '.BackendState // "Unknown"' <<< "$state" 2>/dev/null || true)
+    case "$backend" in
+      Running|Stopped|NeedsLogin) break ;;
+      NeedsMachineAuth) echo SOL_ROUTER_DEVICE_APPROVAL_REQUIRED; exit 1 ;;
+    esac
+    sleep 2
+  done
   jq -e '.BackendState=="NeedsLogin" or
-      (.BackendState=="Running" and ((.Self.Tags // []) | index("tag:sol-aws-router") != null))' \
+      ((.BackendState=="Running" or .BackendState=="Stopped") and ((.Self.Tags // []) | index("tag:sol-aws-router") != null))' \
       <<< "$state" >/dev/null || { echo SOL_ROUTER_IDENTITY_UNEXPECTED; exit 1; }
+  if [[ "$backend" == Stopped ]]; then
+    # Resume the same tagged identity. Never log out or rotate its key here.
+    tailscale up --timeout=30s >/dev/null 2>&1 || { echo SOL_ROUTER_RESUME_FAILED; exit 1; }
+  fi
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -53,14 +81,30 @@ WantedBy=timers.target
 UNIT
 systemctl daemon-reload
 systemctl enable sol-aws-tailscale.service
-systemctl enable --now sol-aws-tailscale.timer
 if ! systemctl restart sol-aws-tailscale.service; then
+  systemctl enable --now sol-aws-tailscale.timer
   journalctl -u sol-aws-tailscale.service -n 25 --no-pager -o cat |
     grep -E '^ERROR: (cannot read AWS router|SecretString must|Tailscale authentication|expected a running|existing IP rule)' || true
   exit 1
 fi
-tailscale status --json | jq -e '.BackendState=="Running" and .Self.Online and
-  (.Self.Tags|index("tag:sol-aws-router") != null)' >/dev/null
+systemctl enable --now sol-aws-tailscale.timer
+for _ in {1..15}; do
+  if tailscale status --json | jq -e '.BackendState=="Running" and .Self.Online and
+      (.Self.Tags|index("tag:sol-aws-router") != null)' >/dev/null; then
+    break
+  fi
+  sleep 2
+done
+tailscale status --json | jq -er 'select(.BackendState=="Running" and .Self.Online and
+  (.Self.Tags|index("tag:sol-aws-router") != null)) |
+  "SOL_ROUTER_NODE=" + .Self.ID + " IP=" + .Self.TailscaleIPs[0]' || {
+  echo SOL_ROUTER_NOT_ONLINE; exit 1
+}
+tailscale debug prefs | jq -e '
+  .NoSNAT==false and
+  (.AdvertiseRoutes | index("10.10.21.0/24")!=null and index("10.10.22.0/24")!=null)' >/dev/null || {
+  echo SOL_ROUTER_ADVERTISE_OR_SNAT_FAILED; exit 1
+}
 [[ $(sysctl -n net.ipv4.ip_forward) == 1 ]]
 systemctl is-active --quiet sol-aws-tailscale.timer
 echo SOL_ROUTER_OK
@@ -79,7 +123,10 @@ for _ in {1..190}; do
   fi
   case $(jq -r .Status "$tmp/result") in
     Pending|InProgress|Delayed) continue ;;
-    Success) jq -er .StandardOutputContent "$tmp/result" | grep -x SOL_ROUTER_OK; exit 0 ;;
+    Success)
+      jq -er .StandardOutputContent "$tmp/result" | grep -E '^SOL_ROUTER_NODE=[a-zA-Z0-9_-]+ IP=[0-9.]+$' || true
+      jq -er .StandardOutputContent "$tmp/result" | grep -x SOL_ROUTER_OK
+      exit 0 ;;
     *) jq -r .StandardOutputContent "$tmp/result" | grep -E '^ERROR: |^SOL_ROUTER_' || true
        echo "Inspect SSM command $cmd and sol-aws-tailscale.service journal." >&2; exit 1 ;;
   esac

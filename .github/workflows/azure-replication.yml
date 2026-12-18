@@ -1,5 +1,13 @@
 name: Azure DR Replication
 on:
+  workflow_call:
+    inputs:
+      operation:
+        required: true
+        type: string
+      daily:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       operation:
@@ -7,7 +15,7 @@ on:
         type: choice
         required: true
         default: verify
-        options: [verify, repair-network, bootstrap-empty]
+        options: [check-network, verify, repair-network, bootstrap-empty]
 
 permissions:
   contents: read
@@ -34,10 +42,35 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Run selected operation
+        id: operate
+        if: inputs.operation != 'check-network'
         env:
           OPERATION: ${{ inputs.operation }}
+          AZURE_DR_KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
+          AZURE_DR_IDENTITY_CLIENT_ID: ${{ vars.AZURE_DR_IDENTITY_CLIENT_ID }}
+          AZURE_DR_TAILSCALE_ROUTES: ${{ vars.AZURE_DR_TAILSCALE_ROUTES }}
+          AZURE_DR_TAILSCALE_TAG: ${{ vars.AZURE_DR_TAILSCALE_TAG }}
           AZURE_MYSQL_SERVER_NAME: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
           AZURE_MYSQL_ADMIN_PASSWORD: ${{ inputs.operation != 'repair-network' && secrets.AZURE_MYSQL_ADMIN_PASSWORD || '' }}
           SOL_AZURE_REPL_PASSWORD: ${{ inputs.operation == 'bootstrap-empty' && secrets.SOL_AZURE_REPL_PASSWORD || '' }}
           AZURE_DR_READER_PASSWORD: ${{ inputs.operation == 'bootstrap-empty' && secrets.AZURE_DR_READER_PASSWORD || '' }}
         run: bash dr/azure/dr.sh "$OPERATION"
+      - name: Check AWS router, Azure routes and RDS security groups
+        if: >-
+          (success() && inputs.operation == 'check-network') ||
+          (!cancelled() && inputs.operation == 'repair-network' &&
+           (steps.operate.outcome == 'success' || steps.operate.outcome == 'failure'))
+        env:
+          TS_ROUTES_READ_TOKEN: ${{ secrets.TS_ROUTES_READ_TOKEN }}
+        run: bash dr/azure/dr.sh check-network
+
+      - name: Initialize only an empty standby or verify its existing channel
+        if: >-
+          success() && inputs.daily && inputs.operation == 'repair-network' &&
+          vars.AZURE_DR_BOOTSTRAP_EMPTY == 'true'
+        env:
+          AZURE_MYSQL_SERVER_NAME: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
+          AZURE_MYSQL_ADMIN_PASSWORD: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
+          SOL_AZURE_REPL_PASSWORD: ${{ secrets.SOL_AZURE_REPL_PASSWORD }}
+          AZURE_DR_READER_PASSWORD: ${{ secrets.AZURE_DR_READER_PASSWORD }}
+        run: bash dr/azure/dr.sh bootstrap-empty

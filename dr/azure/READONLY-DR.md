@@ -1,6 +1,31 @@
 # AWS RDS → Azure MySQL 조회 전용 장애 복구
 
-기준은 soldesk-final-team4/soldesk-infra 의 main 48c6631입니다. 이 문서의 절차는 클라우드에 적용하기 위한 순서입니다. 출력 예시는 운영 검증 결과를 뜻하지 않습니다.
+기준은 soldesk-final-team4/soldesk-infra 의 main 84be2af입니다. 이 문서의 절차는 클라우드에 적용하기 위한 순서입니다. 출력 예시는 운영 검증 결과를 뜻하지 않습니다.
+
+## 매일 destroy / apply 하는 환경
+
+**한 번만 설정할 사항**
+
+- Tailscale 관리자 콘솔에서 두 라우터 태그의 소유자를 확인합니다. [정책 조각](tailscale-policy.fragment.json)의 autoApprovers.routes와 grants 항목을 기존 정책에 병합합니다. 정책 전체를 교체하지 마세요. 기본 태그와 다르면 양쪽 설정에서 같은 태그를 사용하세요. 자동 승인 범위에는 지정한 대역 안의 더 구체적인 경로도 포함될 수 있으므로 라우터 태그 발급 권한은 제한합니다.
+- 장치 등록 승인, 서브넷 경로 승인, 포트 접근 권한은 각각 별개입니다. 이미 광고 중인 경로가 미승인이라면 Machines에서 **현재 장치**의 Edit route settings를 확인하세요. 오래된 /32가 현재 DB 주소와 일치하면 소유자와 사용 여부를 검토한 후 해당 광고만 해제합니다. 코드는 다른 장치를 삭제하지 않습니다.
+- AWS와 Azure 인증 키는 각각 재사용 가능하고 장치 등록이 사전 승인된 전용 태그 키를 씁니다. 두 Secret은 일일 삭제 대상에서 분리하고 만료 전에 교체합니다. 이전 장치 이름이나 Tailscale IP를 설정값으로 고정하지 않습니다.
+- 선택 사항인 GitHub Actions Secret TS_ROUTES_READ_TOKEN을 설정하면 현재 배스천의 Tailscale API enabledRoutes를 조회합니다. 장치 경로 읽기 권한만 사용합니다. 등록용 auth key를 이 값에 넣지 마세요. 미설정 시 ALLOWED_IP_OBSERVED는 로컬에서 관측한 경로이고 UNVERIFIED는 확인 불가입니다.
+- Route 53 상태 확인도 매일 재생성한다면 ci-access의 기존 고정 health check ID 정책만으로는 부족할 수 있습니다. 실제 실행 역할의 상태 확인 생성·삭제 및 해당 A 레코드 삭제 권한을 점검하세요. 이 네트워크 패치는 IAM 권한을 넓히지 않습니다.
+
+**매일 실행 순서**
+
+1. Azure Infrastructure CI/CD의 apply로 VM, DB, 게이트웨이와 Key Vault 접근 규칙을 만듭니다. RDS가 아직 없으면 네트워크 준비를 보류합니다.
+2. AWS Infrastructure CI/CD의 apply가 끝나면 기존 sync-rds 작업이 새 RDS /32 및 NSG를 갱신합니다. 새 prepare-dr 단계는 sync-rds 성공 후 또는 이미 RDS가 있는 Azure apply 후에 실행됩니다. plan, destroy, sync-rds-plan에서는 라우터를 변경하지 않습니다. Azure VM이 없으면 Azure apply를 완료한 뒤 sync-rds를 재실행합니다.
+3. prepare-dr은 현재 라우터를 다시 찾고 VM 에이전트와 SSM을 기다린 뒤 repair-network와 check-network를 실행합니다. 이미 생성된 환경에서는 Azure DR Replication → check-network로 먼저 확인하고 필요 시 repair-network를 실행합니다.
+4. 네트워크 검증 성공 후 공개 저장소의 Actions 변수 AZURE_DR_BOOTSTRAP_EMPTY가 true인 경우에만 자동으로 bootstrap-empty를 실행합니다. 아래의 DB 비밀 값과 관리자 권한을 먼저 준비합니다. 기본값은 꺼짐입니다. 수동으로는 Azure DR Replication → bootstrap-empty를 선택합니다. 기존 채널은 검증만 합니다. 한쪽 DB만 교체되어 원본 UUID가 다르거나 대상이 비어 있지 않으면 자동 재초기화하지 않습니다.
+5. 복제 검증 후 Azure DR Application Deployment를 실행합니다. DR Readiness Check로 확인한 뒤 사용합니다. 삭제 시에는 기존 확인 절차를 따르고 다른 배포와 겹치지 않게 합니다.
+
+**실패 지점 확인**
+
+- AWS_NODE의 state가 NeedsLogin이면 태그 키, IAM 및 배스천 서비스를 점검합니다. advertised=True인데 approval=NOT_ENABLED이면 현재 장치의 두 AWS 경로 승인을 확인합니다.
+- Azure에서 AZURE_ACCEPT=True, AWS_PEER_ONLINE=True, AZURE_DEV=tailscale0, ROUTER=expected 및 AZURE_TCP_3306=PASS를 확인합니다. ROUTER=offline 또는 other이면 더 구체적인 구 경로를 점검합니다.
+- INBOUND_3306_FROM_SNAT=BASTION_SG가 기대값입니다. NO_MATCH이면 현재 두 보안 그룹과 rds_from_bastion의 Terraform plan을 검토하세요. 인터넷 전체에 포트를 열지 마세요. 배스천 접속만 성공한다면 Tailscale grants, OS 전달 정책 및 SNAT를 확인합니다.
+- AWS와 Azure 터미널이 분리돼 있으면 양쪽에 check_rds_path.py를 두고 AWS에서 python3 check_rds_path.py --aws-only 를 실행합니다. 출력된 RDS_IP와 AWS_NODE를 Azure 터미널의 python3 check_rds_path.py --azure-only <RDS_IP> --router-id <AWS_NODE> 에 대입합니다. 노드 ID가 없으면 먼저 배스천을 등록합니다.
 
 ## 현재 장애와 연결 경로
 
