@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Non-mutating deployment diagnostics. Run from a signed-in AWS/Azure CLI.
+# Azure Run Command executes only the companion read-only inspection.
+set -uo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export AWS_REGION="${AWS_REGION:-ap-northeast-2}"
+export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-$AWS_REGION}"
+SUB="${AZURE_SUBSCRIPTION_ID:-06163644-fc25-4087-9e04-29dcb55e1d92}"
+RG=soldesk-rg
+ZONE=Z021108911LKYR6GOH71L
+GATEWAY=SOL-DR-app-gw
+VM=SOL-DR-app-vm
+bad=0
+aws_ok=0
+azure_ok=0
+DNS=''
+IP=''
+run() {
+  "$@" || { echo "CHECK_FAILED: $1 (see preceding error)" >&2; bad=1; }
+}
+echo "=== AWS identity ==="
+if account=$(aws sts get-caller-identity --query Account --output text) &&
+    [[ "$account" == 350353785437 ]]; then
+  echo "$account"; aws_ok=1
+else
+  echo 'AWS authentication failed or unexpected account'; bad=1
+fi
+echo "=== Azure subscription ==="
+if az account show --subscription "$SUB" --query id -o tsv >/dev/null; then
+  echo "$SUB"; azure_ok=1
+else
+  echo 'Azure authentication failed'; bad=1
+fi
+if (( aws_ok )); then
+  echo "=== AWS RDS source ==="
+  run aws rds describe-db-instances --db-instance-identifier sol-rds-mysql \
+    --query 'DBInstances[0].{Status:DBInstanceStatus,Endpoint:Endpoint.Address,Port:Endpoint.Port,Engine:EngineVersion}' --output json
+  if RDS_HOST=$(aws rds describe-db-instances --db-instance-identifier sol-rds-mysql \
+    --query 'DBInstances[0].Endpoint.Address' --output text); then
+    echo "RDS endpoint DNS IPv4 (runner view; compare to Azure UDR /32):"
+    getent ahostsv4 "$RDS_HOST" | awk '{print $1}' | sort -u || true
+  fi
+  if state=$(aws ssm get-parameter --name /soldesk/db/failover-state --query Parameter.Value --output text); then
+    jq '{state,writer}' <<< "$state" || bad=1
+  else
+    bad=1
+  fi
+  echo "=== Route53 apex and health records ==="
+  if DNS=$(aws route53 list-resource-record-sets --hosted-zone-id "$ZONE" \
+    --query "ResourceRecordSets[?Type=='A' && (Name=='soldeskdj.store.' || Name=='aws-health.soldeskdj.store.' || Name=='azure-health.soldeskdj.store.')]" --output json); then
+    jq . <<< "$DNS" || bad=1
+    for id in $(jq -r '.[] | .HealthCheckId // empty' <<< "$DNS" | sort -u); do
+      echo "=== Health check $id ==="
+      run aws route53 get-health-check --health-check-id "$id" \
+        --query 'HealthCheck.HealthCheckConfig.{Host:FullyQualifiedDomainName,Path:ResourcePath,Type:Type,Inverted:Inverted,Disabled:Disabled}' --output json
+      run aws route53 get-health-check-status --health-check-id "$id" \
+        --query 'HealthCheckObservations[].StatusReport.Status' --output json
+    done
+  else
+    bad=1
+  fi
+fi
+if (( azure_ok )); then
+  echo "=== Azure Gateway Public IP ==="
+  IP=$(az network public-ip show --subscription "$SUB" -g "$RG" -n SOL-DR-gw-pip --query ipAddress -o tsv) || bad=1
+  echo "${IP:-UNAVAILABLE}"
+  if [[ -n "$IP" ]] && [[ -n "$DNS" ]]; then
+    echo "=== DNS current IP comparison ==="
+    if jq -e --arg ip "$IP" '
+      ([.[] | select(.Name=="soldeskdj.store." and .Failover=="SECONDARY") |
+        .ResourceRecords[]?.Value] == [$ip]) and
+      ([.[] | select(.Name=="azure-health.soldeskdj.store.") |
+        .ResourceRecords[]?.Value] == [$ip])
+    ' <<< "$DNS" >/dev/null; then
+      echo 'Azure Gateway IP matches both Route53 records'
+    else
+      echo 'DNS_IP_MISMATCH: existing Azure DNS differs from current Gateway'; bad=1
+    fi
+  fi
+  echo "=== Gateway backend health ==="
+  run az network application-gateway show-backend-health --subscription "$SUB" -g "$RG" -n "$GATEWAY" \
+    --query 'backendAddressPools[].backendHttpSettingsCollection[].servers[].{address:address,health:health,detail:healthProbeLog}' -o json
+  echo "=== Azure MySQL server ==="
+  run az mysql flexible-server list --subscription "$SUB" -g "$RG" \
+    --query '[].{Name:name,State:state,FQDN:fullyQualifiedDomainName}' -o table
+  echo "=== Azure DB source route ==="
+  run az network route-table route list --subscription "$SUB" -g "$RG" --route-table-name SOL-db-dr-rt \
+    --query '[].{Name:name,Prefix:addressPrefix,NextHop:nextHopIpAddress}' -o table
+  echo "=== Azure VM internal status ==="
+  if VM_REPORT=$(az vm run-command invoke --subscription "$SUB" -g "$RG" -n "$VM" \
+    --command-id RunShellScript --scripts @"$DIR/check-dr-vm.sh" \
+    --query 'value[].message' -o tsv); then
+    printf '%s\n' "$VM_REPORT"
+    if ! grep -qx 'DB_READ_CHECK=OK' <<< "$VM_REPORT" ||
+       ! grep -qx 'REPLICATION_CHECK=OK' <<< "$VM_REPORT"; then
+      echo 'DB/replication readiness not verified; check replica status with authorized admin.'
+      bad=1
+    fi
+  else
+    bad=1
+  fi
+fi
+probe() {
+  local host="$1" path="$2" code
+  shift 2
+  code=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$@" "https://$host$path") || code=000
+  printf '%s%s -> HTTP %s\n' "$host" "$path" "$code"
+  [[ "$code" == 200 ]] || bad=1
+}
+echo "=== Public HTTPS via DNS ==="
+for host in aws-health.soldeskdj.store azure-health.soldeskdj.store; do
+  for path in /api/health /api/ready /api/restaurants; do probe "$host" "$path"; done
+done
+if [[ -n "$IP" ]] && python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$IP" 2>/dev/null; then
+  echo "=== Direct Gateway HTTPS (TLS + SNI, no DNS switching) ==="
+  for host in azure-health.soldeskdj.store soldeskdj.store; do
+    for path in / /api/health /api/ready /api/restaurants; do
+      probe "$host" "$path" --resolve "$host:443:$IP"
+    done
+  done
+fi
+echo "NOTE: HTTP success does not establish replication freshness or safe DB promotion."
+exit "$bad"
