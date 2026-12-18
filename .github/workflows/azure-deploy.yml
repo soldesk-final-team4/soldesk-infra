@@ -292,6 +292,12 @@ jobs:
               if marker in messages:
                   print(marker)
 
+          for failure in re.findall(
+              r"SOL_DR_DEPLOY_FAILED stage=[A-Z_]+ line=\d+ exit=\d+",
+              messages,
+          ):
+              print(failure)
+
           if not re.search(
               r"(?m)^SOL_DR_DEPLOY_SUCCESS\s*$",
               messages

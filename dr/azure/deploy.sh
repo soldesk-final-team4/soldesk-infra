@@ -1,8 +1,12 @@
 
 #!/usr/bin/env bash
 
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
+
+DEPLOY_STAGE="INITIALIZATION"
+
+trap 'rc=$?; printf "SOL_DR_DEPLOY_FAILED stage=%s line=%s exit=%s\n" "$DEPLOY_STAGE" "$LINENO" "$rc" >&2; exit "$rc"' ERR
 
 # ==========================================
 # 01. 관리자 권한 및 작업 경로 확인
