@@ -84,9 +84,15 @@ module "cluster" {
     vpc-cni = {
       before_compute = true
     }
+
     kube-proxy             = {}
     coredns                = {}
     eks-pod-identity-agent = {}
+
+    # HPA CPU / Memory Metrics 수집
+    metrics-server = {
+      most_recent = true
+    }
   }
 
   eks_managed_node_groups = {
