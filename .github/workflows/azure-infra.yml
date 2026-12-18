@@ -53,6 +53,7 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+      - run: bash -n scripts/sync-keyvault-network.sh
 
   cd:
     name: Terraform CD
@@ -81,6 +82,7 @@ jobs:
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TF_STATE_ACCOUNT: ${{ vars.AZURE_TF_STATE_ACCOUNT }}
+      AZURE_DR_KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
 
       TF_VAR_mysql_server_name: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
       TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
@@ -131,6 +133,13 @@ jobs:
             fi
           done
 
+          if [[ "$OPERATION" == apply || "$OPERATION" == destroy ]]; then
+            if [[ ! "$AZURE_DR_KEY_VAULT_NAME" =~ ^[a-zA-Z0-9-]+$ ]]; then
+              echo "::error::Missing or invalid AZURE_DR_KEY_VAULT_NAME"
+              exit 1
+            fi
+          fi
+
           case "$TF_VAR_dr_https_require_sni" in
             true|false) ;;
             *)
@@ -139,16 +148,16 @@ jobs:
               ;;
           esac
 
-      # Terraform 밖에서 생성된 Bastion 때문에 부분 Destroy가 발생하지 않도록
-      # 실제 리소스를 읽기 전용으로 검사한다. 자동 삭제는 하지 않는다.
-      - name: Azure Login for Destroy Preflight
-        if: env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
+      - name: Azure Login for Infrastructure Operations
+        if: env.OPERATION == 'apply' || env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      # Terraform 밖에서 생성된 Bastion 때문에 부분 Destroy가 발생하지 않도록
+      # 실제 리소스를 읽기 전용으로 검사한다. 자동 삭제는 하지 않는다.
       - name: Check external Bastion before destroy
         if: env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
         shell: bash
@@ -248,6 +257,16 @@ jobs:
       - name: Terraform Apply
         if: ${{ github.event_name == 'workflow_dispatch' && env.OPERATION == 'apply' }}
         run: terraform apply -input=false -lock-timeout=5m tfplan
+
+      - name: Register APP Subnet in persistent Key Vault
+        if: ${{ github.event_name == 'workflow_dispatch' && env.OPERATION == 'apply' }}
+        shell: bash
+        run: bash scripts/sync-keyvault-network.sh add
+
+      - name: Remove APP Subnet rule from persistent Key Vault
+        if: env.OPERATION == 'destroy' && env.CONFIRM_DESTROY == 'true'
+        shell: bash
+        run: bash scripts/sync-keyvault-network.sh remove
 
       - name: Terraform Destroy
         if: env.OPERATION == 'destroy' && env.CONFIRM_DESTROY == 'true'
