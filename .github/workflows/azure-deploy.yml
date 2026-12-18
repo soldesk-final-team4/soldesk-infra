@@ -103,6 +103,10 @@ jobs:
           set -euo pipefail
 
           bash -n dr/azure/install-docker.sh
+          bash -n dr/azure/repair-network.sh
+          bash -n dr/azure/repair-router.sh
+          bash -n dr/azure/router-enroll.sh
+          python3 -m unittest discover -s tests -p test_router_enroll.py
           bash -n dr/azure/deploy.sh
           bash -n dr/azure/install-tailscale.sh
           bash -n dr/azure/configure-local-routing.sh
@@ -183,6 +187,24 @@ jobs:
 
           print("Managed Identity verification: PASS")
           PY
+
+      # A manual deploy can run without a preceding apply or sync-rds.
+      - name: Repair current AWS and Azure subnet routers
+        id: routers
+        shell: bash
+        env:
+          AZURE_DR_IDENTITY_CLIENT_ID: ${{ env.IDENTITY_CLIENT_ID }}
+          AZURE_DR_TAILSCALE_ROUTES: ${{ env.TAILSCALE_ROUTES }}
+          AZURE_DR_TAILSCALE_TAG: ${{ env.TAILSCALE_TAG }}
+        run: bash dr/azure/dr.sh repair-network
+
+      - name: Verify current AWS peer, routes, RDS security group and TCP before deploy
+        if: >-
+          (!cancelled()) &&
+          (steps.routers.outcome == 'success' || steps.routers.outcome == 'failure')
+        env:
+          TS_ROUTES_READ_TOKEN: ${{ secrets.TS_ROUTES_READ_TOKEN }}
+        run: bash dr/azure/dr.sh check-network
 
       # ====================================
       # 09. 배포 파일 패키징

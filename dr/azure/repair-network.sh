@@ -6,6 +6,10 @@ cd "$(dirname "$0")/../.."
 export AWS_REGION=ap-northeast-2 AWS_ACCOUNT_ID=350353785437 AWS_PAGER=""
 [[ $(az account show --query id -o tsv) == 06163644-fc25-4087-9e04-29dcb55e1d92 ]]
 ip=$(bash infra/azure/scripts/resolve-aws-rds-ip.sh required)
+if [[ -n "${RDS_IP:-}" && "$RDS_IP" != "$ip" ]]; then
+  echo "RDS address changed during deployment. Re-run sync-rds before deploying." >&2
+  exit 1
+fi
 vault="${AZURE_DR_KEY_VAULT_NAME:-sol-dr-kv}"
 [[ "$vault" =~ ^[a-zA-Z0-9-]{3,24}$ ]]
 routes="${AZURE_DR_TAILSCALE_ROUTES:-10.20.21.0/24}"

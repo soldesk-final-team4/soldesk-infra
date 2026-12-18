@@ -1,6 +1,22 @@
 # AWS RDS → Azure MySQL 조회 전용 장애 복구
 
-기준은 soldesk-final-team4/soldesk-infra 의 main 84be2af입니다. 이 문서의 절차는 클라우드에 적용하기 위한 순서입니다. 출력 예시는 운영 검증 결과를 뜻하지 않습니다.
+이 문서의 절차는 클라우드에 적용하기 위한 순서입니다. 출력 예시는 운영 검증 결과를 뜻하지 않습니다.
+
+## 수동 앱 배포에서 AWS_NODE가 NeedsLogin인 경우
+
+1. 지금 실행 중인 인프라를 유지합니다. AWS에 로그인된 VS Code의 저장소 루트에서 `bash dr/azure/dr.sh repair-router`를 실행하거나 Azure DR Replication의 **repair-router**를 선택합니다. 이 작업은 AWS만 사용합니다. 양쪽을 함께 확인할 때는 **repair-network**를 선택합니다. 앱 배포 자체에도 양쪽 복구와 점검이 포함되어 있어 정상 시 따로 실행할 필요가 없습니다.
+2. GitHub Actions에서 새 커밋의 **Azure DR Application Deployment → Run workflow**를 실행합니다. 과거 실행의 Re-run은 이전 커밋을 사용합니다. 배포는 현재 배스천 등록과 태그, 광고 대역, Azure에서 선택된 라우터, SG 및 TCP 검증을 통과해야 진행합니다. 성공 표시는 SOL_ROUTER_OK, SOL_DR_TAILSCALE_RDS_TCP_SUCCESS, SOL_PATH_CHECK=PASS입니다. 복제 및 DNS 전환은 별도 검증 대상입니다.
+3. AWS 로그인에 실패하면 아래 표에서 첫 번째 실패 코드를 확인하세요. AWS 키는 서울 리전 Secrets Manager의 `soldesk/tailscale/aws-router-auth-key`입니다. Tailscale의 같은 tailnet에서 발급한 Reusable, Pre-approved, `tag:sol-aws-router` 전용 키를 사용합니다. 새로 저장할 때는 EC2 최초 부팅 스크립트도 읽을 수 있도록 **일반 텍스트에 키 값만** 저장합니다. 자동 복구 단계에서는 단일 auth_key 필드가 있는 JSON도 지원합니다. 코드나 GitHub 로그에 키를 붙여넣지 마세요.
+
+| 로그에서 SOL_ROUTER_ 뒤에 붙는 코드 | 확인하거나 조치할 내용 |
+| --- | --- |
+| SECRET_MISSING, SECRET_FORMAT | 위 이름과 리전, 키 값 형식을 확인하고 생성 또는 수정합니다. |
+| SECRET_ACCESS_DENIED, INSTANCE_CREDENTIALS | 현재 배스천의 인스턴스 프로파일과 infra/aws/bastion-tailscale.tf의 GetSecretValue 권한이 실제 적용됐는지 확인합니다. GitHub OIDC 역할에 키 읽기 권한을 추가할 필요는 없습니다. |
+| SECRET_KMS_DENIED, SECRET_ENDPOINT_UNREACHABLE | 해당 KMS 키의 복호화 권한 또는 Secrets Manager 엔드포인트 연결을 확인합니다. |
+| KEY_REJECTED, TAG_DENIED, LOGIN_FAILED | 키 만료, 재사용 허용, 태그 소유권, Tailscale 제어 서버로의 연결을 확인합니다. 만료 또는 폐기된 키는 교체합니다. |
+| DEVICE_APPROVAL_REQUIRED, IDENTITY_UNEXPECTED | 현재 기기의 승인 상태와 태그를 확인합니다. 다른 장치를 강제로 로그아웃하거나 삭제하지 않습니다. |
+
+기기 등록 이후에도 라우트 승인은 별도입니다. 두 AWS 경로의 자동 승인과 Azure 접근 정책을 아래 절차대로 설정합니다. 타이머는 3분마다 점검하지만 누락된 비밀 값이나 거부된 권한을 생성하지 않습니다.
 
 ## 매일 destroy / apply 하는 환경
 

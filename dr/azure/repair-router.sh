@@ -10,16 +10,6 @@ id=$(aws ec2 describe-instances --filters Name=tag:Name,Values=SOL-bastion-EC2 \
   --output json | jq -er 'if length == 1 then .[0] else error("Expected one bastion") end')
 [[ $id =~ ^i-[a-f0-9]+$ ]]
 echo "Target: $id"
-# Do not race the first boot script or send a command to an offline prior instance.
-online=false
-for _ in {1..18}; do
-  if aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$id" --output json |
-      jq -e --arg id "$id" 'any(.InstanceInformationList[]; .InstanceId==$id and .PingStatus=="Online")' >/dev/null; then
-    online=true; break
-  fi
-  sleep 10
-done
-[[ "$online" == true ]] || { echo 'SSM agent unavailable on current bastion' >&2; exit 1; }
 dir=infra/aws/modules/ec2
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -34,38 +24,23 @@ if command -v cloud-init >/dev/null; then
   if [[ $rc == 124 ]]; then echo SOL_ROUTER_CLOUD_INIT_TIMEOUT; exit 1; fi
 fi
 command -v jq >/dev/null || dnf install -y jq
-if command -v tailscale >/dev/null; then
-  systemctl enable --now tailscaled
-  for _ in {1..15}; do
-    state=$(tailscale status --json 2>/dev/null || true)
-    backend=$(jq -r '.BackendState // "Unknown"' <<< "$state" 2>/dev/null || true)
-    case "$backend" in
-      Running|Stopped|NeedsLogin) break ;;
-      NeedsMachineAuth) echo SOL_ROUTER_DEVICE_APPROVAL_REQUIRED; exit 1 ;;
-    esac
-    sleep 2
-  done
-  jq -e '.BackendState=="NeedsLogin" or
-      ((.BackendState=="Running" or .BackendState=="Stopped") and ((.Self.Tags // []) | index("tag:sol-aws-router") != null))' \
-      <<< "$state" >/dev/null || { echo SOL_ROUTER_IDENTITY_UNEXPECTED; exit 1; }
-  if [[ "$backend" == Stopped ]]; then
-    # Resume the same tagged identity. Never log out or rotate its key here.
-    tailscale up --timeout=30s >/dev/null 2>&1 || { echo SOL_ROUTER_RESUME_FAILED; exit 1; }
-  fi
-fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 REMOTE
   printf "echo '%s' | base64 -d > \"\$tmp/script\"\n" "$(base64 -w0 "$dir/configure-tailscale.sh")"
   printf "echo '%s' | base64 -d > \"\$tmp/unit\"\n" "$(base64 -w0 "$dir/sol-aws-tailscale.service")"
+  printf "echo '%s' | base64 -d > \"\$tmp/enroll\"\n" "$(base64 -w0 "dr/azure/router-enroll.sh")"
   cat <<'REMOTE'
 bash -n "$tmp/script"
+bash -n "$tmp/enroll"
+install -m 700 "$tmp/enroll" /usr/local/sbin/sol-aws-router-enroll
 install -m 700 "$tmp/script" /usr/local/sbin/sol-aws-configure-tailscale
 install -m 644 "$tmp/unit" /etc/systemd/system/sol-aws-tailscale.service
 # RemainAfterExit on the original oneshot masks later logouts. Recheck periodically.
 install -d /etc/systemd/system/sol-aws-tailscale.service.d
 cat >/etc/systemd/system/sol-aws-tailscale.service.d/periodic.conf <<'UNIT'
 [Service]
+ExecStartPre=/usr/local/sbin/sol-aws-router-enroll
 RemainAfterExit=no
 Restart=no
 UNIT
@@ -81,10 +56,11 @@ WantedBy=timers.target
 UNIT
 systemctl daemon-reload
 systemctl enable sol-aws-tailscale.service
+started=$(date +%s)
 if ! systemctl restart sol-aws-tailscale.service; then
   systemctl enable --now sol-aws-tailscale.timer
-  journalctl -u sol-aws-tailscale.service -n 25 --no-pager -o cat |
-    grep -E '^ERROR: (cannot read AWS router|SecretString must|Tailscale authentication|expected a running|existing IP rule)' || true
+  journalctl -u sol-aws-tailscale.service --since "@$started" -n 60 --no-pager -o cat |
+    grep -E '^SOL_ROUTER_[A-Z_]+$|^ERROR: (cannot read AWS router|SecretString must|Tailscale authentication|expected a running|existing IP rule)' || true
   exit 1
 fi
 systemctl enable --now sol-aws-tailscale.timer
@@ -112,8 +88,20 @@ REMOTE
 } > "$tmp/run"
 bash -n "$tmp/run"
 jq -n --rawfile s "$tmp/run" '{commands:[$s],executionTimeout:["900"]}' > "$tmp/params"
-cmd=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
-  --parameters "file://$tmp/params" --query Command.CommandId --output text)
+# Newly built instances may still be registering with SSM. Retry only a
+# rejected target, never a command with unknown delivery status. This also
+# avoids requiring account-wide ssm:DescribeInstanceInformation.
+for attempt in {1..18}; do
+  if cmd=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
+      --parameters "file://$tmp/params" --query Command.CommandId --output text 2>"$tmp/send-error"); then
+    break
+  fi
+  if ! grep -q '(InvalidInstanceId)' "$tmp/send-error" || [[ "$attempt" == 18 ]]; then
+    cat "$tmp/send-error" >&2
+    exit 1
+  fi
+  sleep 10
+done
 for _ in {1..190}; do
   sleep 5
   if ! aws ssm get-command-invocation --instance-id "$id" --command-id "$cmd" \

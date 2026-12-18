@@ -15,7 +15,7 @@ on:
         type: choice
         required: true
         default: verify
-        options: [check-network, verify, repair-network, bootstrap-empty]
+        options: [check-network, repair-router, repair-network, verify, bootstrap-empty]
 
 permissions:
   contents: read
@@ -36,14 +36,18 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ap-northeast-2
           allowed-account-ids: "350353785437"
+      - name: Repair AWS subnet router only
+        if: inputs.operation == 'repair-router'
+        run: bash dr/azure/dr.sh repair-router
       - uses: azure/login@v2
+        if: inputs.operation != 'repair-router'
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Run selected operation
         id: operate
-        if: inputs.operation != 'check-network'
+        if: inputs.operation != 'check-network' && inputs.operation != 'repair-router'
         env:
           OPERATION: ${{ inputs.operation }}
           AZURE_DR_KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
