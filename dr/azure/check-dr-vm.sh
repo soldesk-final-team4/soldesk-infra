@@ -9,6 +9,15 @@ for service in docker tailscaled; do
 done
 printf 'IPv4 forwarding: '
 sysctl -n net.ipv4.ip_forward
+echo "=== Azure local DB routing ==="
+if systemctl is-enabled --quiet sol-azure-local-routing.service &&
+   systemctl is-active --quiet sol-azure-local-routing.service &&
+   /usr/local/sbin/sol-azure-local-routing verify; then
+  echo 'LOCAL_ROUTING_CHECK=OK'
+else
+  echo 'LOCAL_ROUTING_CHECK=FAILED'
+fi
+ip -4 route get 10.20.21.4 || true
 echo "=== Tailscale routes to AWS ==="
 ip -4 route show table 52 2>/dev/null | grep -E '10\.10\.' | head -n 6 || true
 echo "=== WEB/WAS containers ==="

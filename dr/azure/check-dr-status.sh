@@ -91,6 +91,9 @@ if (( azure_ok )); then
     --command-id RunShellScript --scripts @"$DIR/check-dr-vm.sh" \
     --query 'value[].message' -o tsv); then
     printf '%s\n' "$VM_REPORT"
+    if ! grep -qx 'LOCAL_ROUTING_CHECK=OK' <<< "$VM_REPORT"; then
+      echo 'Azure local DB routing not verified; check routing service.'; bad=1
+    fi
     if ! grep -qx 'DB_READ_CHECK=OK' <<< "$VM_REPORT" ||
        ! grep -qx 'REPLICATION_CHECK=OK' <<< "$VM_REPORT"; then
       echo 'DB/replication readiness not verified; check replica status with authorized admin.'

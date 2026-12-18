@@ -104,6 +104,8 @@ jobs:
           bash -n dr/azure/install-docker.sh
           bash -n dr/azure/deploy.sh
           bash -n dr/azure/install-tailscale.sh
+          bash -n dr/azure/configure-local-routing.sh
+          python3 -m unittest discover -s tests -p test_azure_local_routing.py
           bash -n infra/azure/scripts/resolve-aws-rds-ip.sh
           bash -n infra/azure/scripts/sync-keyvault-network.sh
           bash -n dr/azure/healthcheck.sh
@@ -189,6 +191,8 @@ jobs:
             -C dr/azure \
             install-docker.sh \
             install-tailscale.sh \
+            configure-local-routing.sh \
+            sol-azure-local-routing.service \
             configure-tailscale.py \
             configure-secrets.py \
             compose.yaml \
@@ -253,6 +257,7 @@ jobs:
           # Only known sanitized markers, never raw Run Command output/secrets.
           for marker in (
               "SOL_DR_TAILSCALE_AUTH_SUCCESS", "SOL_DR_TAILSCALE_AUTH_FAILED",
+              "SOL_DR_LOCAL_ROUTING_SUCCESS", "SOL_DR_LOCAL_ROUTING_FAILED",
               "SOL_DR_TAILSCALE_RDS_TCP_SUCCESS", "SOL_DR_TAILSCALE_RDS_TCP_FAILED",
           ):
               if marker in messages:

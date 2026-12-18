@@ -20,9 +20,19 @@ fi
 printf '%s\n' 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-sol-dr-tailscale.conf
 chmod 644 /etc/sysctl.d/99-sol-dr-tailscale.conf
 sysctl -p /etc/sysctl.d/99-sol-dr-tailscale.conf
+# Restore the local Azure DB rule on every deployment and at every boot.
+# Install before accepting remote routes; do not restart tailscaled or re-enroll
+# an existing authenticated device just to change local routing.
+install -m 0755 configure-local-routing.sh /usr/local/sbin/sol-azure-local-routing
+install -m 0644 sol-azure-local-routing.service /etc/systemd/system/sol-azure-local-routing.service
+systemctl daemon-reload
+systemctl enable sol-azure-local-routing.service
+systemctl restart sol-azure-local-routing.service
 systemctl enable --now tailscaled
 
 python3 configure-tailscale.py "$vault" "$identity" "$routes" "$tag"
+# Verify again after Tailscale has applied its accepted subnet routes.
+/usr/local/sbin/sol-azure-local-routing verify
 python3 - "$rds_ip" <<'PY'
 import ipaddress, sys
 ip = ipaddress.IPv4Address(sys.argv[1])
