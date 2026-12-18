@@ -1,22 +1,7 @@
-"""Read-only Azure standby. No dependency on a live AWS connection."""
-import re
+"""Azure Data-in replication checks without a live connection to AWS."""
 
 
-def allowed_grants(grants):
-    scopes = set()
-    for grant in grants:
-        grant = grant.replace(chr(96), "").upper()
-        match = re.fullmatch(
-            r"GRANT (USAGE|SELECT|REPLICATION CLIENT) ON (\*\.\*|SOLDINING\.\*) TO SOL_DR_READER@%",
-            grant)
-        if not match:
-            return False
-        scopes.add(match.groups())
-    return {("SELECT", "SOLDINING.*"), ("REPLICATION CLIENT", "*.*")} <= scopes <= {
-        ("SELECT", "SOLDINING.*"), ("REPLICATION CLIENT", "*.*"), ("USAGE", "*.*")}
-
-
-def readable(row, host, allow_disconnected=True):
+def channel_ready(row, host, allow_disconnected=True):
     if not row or not host or row.get("Source_Host") != host:
         return False
     if (row.get("Source_User") != "sol_azure_repl" or row.get("Source_Port") != 3306
@@ -39,10 +24,10 @@ def readable(row, host, allow_disconnected=True):
 
 def ready(session, host):
     from sqlalchemy import text
-    if not allowed_grants(session.execute(text("SHOW GRANTS")).scalars()):
+    if tuple(session.execute(text("SELECT @@read_only, @@super_read_only")).one()) != (0, 0):
         return False
     rows = session.execute(text("SHOW REPLICA STATUS")).mappings().all()
-    if len(rows) != 1 or not readable(rows[0], host):
+    if len(rows) != 1 or not channel_ready(rows[0], host):
         return False
     for table in ("restaurants", "menus", "reservations", "restaurant_requests"):
         session.execute(text(f"SELECT id FROM {table} LIMIT 1")).first()

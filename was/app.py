@@ -16,7 +16,7 @@ from sqlalchemy import (create_engine, String, Integer, ForeignKey,
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import jwt
-import dr_readonly
+import dr_replication
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 24 * 1024 * 1024
@@ -36,10 +36,9 @@ jwks = jwt.PyJWKClient(f'{ISSUER}/.well-known/jwks.json',
                        timeout=5) if not DEMO else None
 FAILOVER_PARAMETER = os.getenv(
     'DB_FAILOVER_STATE_PARAMETER') if not DEMO else None
-DR_READ_ONLY = os.getenv("DR_READ_ONLY", "false").lower() == "true"
 DR_SOURCE = os.getenv("DR_SOURCE_HOST")
-if DR_READ_ONLY and (DEMO or FAILOVER_PARAMETER or not DR_SOURCE):
-    raise RuntimeError("Azure DR requires a dedicated read-only connection")
+if DR_SOURCE and (DEMO or FAILOVER_PARAMETER):
+    raise RuntimeError("Azure DR requires a direct Azure MySQL connection")
 engine = None
 Session = None
 active_secret_arn = None
@@ -49,9 +48,9 @@ route_lock = RLock()
 
 if not FAILOVER_PARAMETER:
     db_url, db_args = database_settings(DEMO)
-    if DR_READ_ONLY and (db_url.username != 'sol_dr_reader' or
-                         not (db_url.host or '').endswith('.mysql.database.azure.com')):
-        raise RuntimeError('Invalid Azure reader')
+    if DR_SOURCE and (db_url.username != 'soldeskadmin' or
+                      not (db_url.host or '').endswith('.mysql.database.azure.com')):
+        raise RuntimeError('Unexpected Azure MySQL connection')
     engine = create_engine(db_url, connect_args=db_args,
                            pool_pre_ping=True, pool_recycle=300)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
@@ -184,8 +183,6 @@ class RestaurantRequest(Base):
 
 @app.before_request
 def open_db():
-    if DR_READ_ONLY and request.method not in ('GET', 'HEAD', 'OPTIONS'):
-        return jsonify(error='장애 복구 중에는 조회만 가능합니다.'), 403
     if request.path == '/api/health':
         return
     try:
@@ -317,7 +314,7 @@ def reservation_json(r):
 
 
 @app.get('/api/config')
-def config(): return jsonify(demo=DEMO, read_only=DR_READ_ONLY, cognito_domain=DOMAIN if not DEMO else '',
+def config(): return jsonify(demo=DEMO, cognito_domain=DOMAIN if not DEMO else '',
                              client_id=CLIENT if not DEMO else '')
 
 
@@ -327,8 +324,6 @@ def health(): return jsonify(status='ok')
 
 @app.get('/api/ready')
 def ready():
-    if DR_READ_ONLY:
-        return jsonify(status='read-only'), 503
     if DEMO:
         g.db.execute(text('SELECT 1'))
     elif tuple(g.db.execute(text('SELECT @@read_only, @@super_read_only')).one()) != (0, 0):
@@ -338,9 +333,9 @@ def ready():
 
 @app.get('/api/dr-ready')
 def dr_ready():
-    if not DR_READ_ONLY or not dr_readonly.ready(g.db, DR_SOURCE):
+    if not DR_SOURCE or not dr_replication.ready(g.db, DR_SOURCE):
         return jsonify(status='unavailable'), 503
-    return jsonify(status='read-only')
+    return jsonify(status='ready')
 
 
 @app.get('/api/me')

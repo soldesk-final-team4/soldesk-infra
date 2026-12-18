@@ -57,7 +57,6 @@ jobs:
           AZURE_MYSQL_SERVER_NAME: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
           AZURE_MYSQL_ADMIN_PASSWORD: ${{ inputs.operation != 'repair-network' && secrets.AZURE_MYSQL_ADMIN_PASSWORD || '' }}
           SOL_AZURE_REPL_PASSWORD: ${{ inputs.operation == 'bootstrap-empty' && secrets.SOL_AZURE_REPL_PASSWORD || '' }}
-          AZURE_DR_READER_PASSWORD: ${{ inputs.operation == 'bootstrap-empty' && secrets.AZURE_DR_READER_PASSWORD || '' }}
         run: bash dr/azure/dr.sh "$OPERATION"
       - name: Check AWS router, Azure routes and RDS security groups
         if: >-
@@ -76,5 +75,4 @@ jobs:
           AZURE_MYSQL_SERVER_NAME: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
           AZURE_MYSQL_ADMIN_PASSWORD: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
           SOL_AZURE_REPL_PASSWORD: ${{ secrets.SOL_AZURE_REPL_PASSWORD }}
-          AZURE_DR_READER_PASSWORD: ${{ secrets.AZURE_DR_READER_PASSWORD }}
         run: bash dr/azure/dr.sh bootstrap-empty

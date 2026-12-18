@@ -126,3 +126,32 @@ def test_upload_failure_preserves_pending(client, monkeypatch):
     assert len(client.get('/api/restaurants').json)==2
     monkeypatch.setattr(image_store,'put',original)
     assert review(client,req).status_code==200
+
+
+def test_azure_dr_reservations_use_normal_member_permissions(client, monkeypatch):
+    import app as service
+    monkeypatch.setattr(service, "DR_SOURCE", "db.example.test")
+    assert client.post("/api/reservations", json=payload()).status_code == 401
+    assert client.post("/api/reservations", json=payload(), headers=hdr("owner")).status_code == 403
+    rid = create(client)
+    assert client.post(f"/api/reservations/{rid}/cancel", headers=hdr("member")).status_code == 200
+
+
+def test_dr_health_checks_mysql_and_replication_without_grant_filter(client, monkeypatch):
+    import app as service
+    from unittest.mock import MagicMock
+
+    db = MagicMock()
+    monkeypatch.setattr(service, "DR_SOURCE", "db.example.test")
+    monkeypatch.setattr(service, "routed_session", lambda: db)
+    assert client.get("/api/dr-ready").status_code == 503
+    db.execute.return_value.one.return_value = (0, 0)
+    assert client.get("/api/dr-ready").status_code == 503
+    db.execute.return_value.mappings.return_value.all.return_value = [dict(
+        Source_User="sol_azure_repl", Source_Host=service.DR_SOURCE, Source_Port=3306,
+        Source_UUID="uuid", Source_SSL_Allowed="Yes", Replica_SQL_Running="Yes",
+        Replica_IO_Running="Yes", Last_SQL_Errno=0, Last_IO_Errno=0, Seconds_Behind_Source=0)]
+    assert client.get("/api/dr-ready").status_code == 200
+    db.execute.return_value.one.return_value = (1, 0)
+    assert client.get("/api/dr-ready").status_code == 503
+    assert not any("GRANTS" in str(call.args[0]) for call in db.execute.call_args_list)

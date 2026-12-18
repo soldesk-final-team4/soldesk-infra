@@ -19,12 +19,11 @@ from contextlib import contextmanager, ExitStack
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "was"))
-from dr_readonly import allowed_grants, readable
+from dr_replication import channel_ready
 
 TABLES = ("restaurants", "menus", "reservations", "restaurant_requests")
 REGION = "ap-northeast-2"
 SUB = "06163644-fc25-4087-9e04-29dcb55e1d92"
-READER = "'sol_dr_reader'@'%'"
 CA_URL = f"https://truststore.pki.rds.amazonaws.com/{REGION}/{REGION}-bundle.pem"
 
 
@@ -120,7 +119,7 @@ def verify(src, dst, host, uuid):
     for _ in range(60):
         row = one(dst, "SHOW REPLICA STATUS")
         current = row.get("Relay_Source_Log_File") or ""
-        if (readable(row, host, False) and row.get("Source_UUID") == uuid
+        if (channel_ready(row, host, allow_disconnected=False) and row.get("Source_UUID") == uuid
                 and current.rpartition(".")[0] == file.rpartition(".")[0]
                 and current.rpartition(".")[2].isdigit()
                 and (int(current.rpartition(".")[2]), row["Exec_Source_Log_Pos"])
@@ -153,12 +152,9 @@ def run_sql(src, dst, host, bastion, ca, bootstrap, recheck):
     check_schema(src, dst, channels)
     if not channels:
         require(bootstrap, "No replication channel. Use bootstrap-empty only after reviewing the target")
-        require(not query(dst, "SELECT 1 FROM mysql.user WHERE user='sol_dr_reader'"),
-                "Unexpected existing reader on an empty target")
-        reader_pw = password("AZURE_DR_READER_PASSWORD")
         repl_pw = password("SOL_AZURE_REPL_PASSWORD")
-        require(16 <= len(repl_pw) <= 32 and repl_pw.isascii() and repl_pw.isprintable()
-                and len(reader_pw) >= 16 and reader_pw != repl_pw, "Invalid or reused passwords")
+        require(16 <= len(repl_pw) <= 32 and repl_pw.isascii() and repl_pw.isprintable(),
+                "Invalid replication password")
         account = "'sol_azure_repl'@'" + str(ipaddress.IPv4Address(bastion)) + "'"
         recheck()
         config = query(src, "CALL mysql.rds_show_configuration()")
@@ -179,16 +175,6 @@ def run_sql(src, dst, host, bastion, ca, bootstrap, recheck):
         query(dst, "CALL mysql.az_replication_start()")
     verify(src, dst, host, meta["uuid"])
     recheck()
-    if not channels:
-        query(dst, "CREATE USER 'sol_dr_reader'@'%%' IDENTIFIED BY %s REQUIRE SSL",
-              (reader_pw,))
-        query(dst, f"GRANT SELECT ON soldining.* TO {READER}")
-        query(dst, f"GRANT REPLICATION CLIENT ON *.* TO {READER}")
-    grants = query(dst, f"SHOW GRANTS FOR {READER}")
-    require(allowed_grants(next(iter(r.values())) for r in grants), "Reader grants unsafe")
-    require(one(dst, "SELECT ssl_type FROM mysql.user WHERE user='sol_dr_reader' AND host='%'")["ssl_type"]
-            in ("ANY", "X509", "SPECIFIED"), "Azure reader must require TLS")
-    print("Azure reader grants verified")
 
 
 def cli(*args):

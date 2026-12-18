@@ -1,6 +1,6 @@
 # SOL cross-cloud DR network automation
 
-**Read-only DR and native replication:** follow [the deployment order](READONLY-DR.md) first. The app now requires a working channel and a dedicated reader before deployment. Use the older notes below for background only.
+**Azure DR and native replication** — Follow [the deployment order](DR-RECOVERY.md) first. The app uses the existing soldeskadmin login and checks replication before deployment. The older notes below are for background only.
 
 ## Scope
 

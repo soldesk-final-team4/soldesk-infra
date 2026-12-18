@@ -101,8 +101,8 @@ for key in required:
 # 05. Azure MySQL 접속 URL 생성
 # ==========================================
 
-if was["DB_USER"] != "sol_dr_reader":
-    sys.exit("Azure DR requires sol_dr_reader in sol-dr-was-config")
+if was["DB_USER"] != "soldeskadmin":
+    sys.exit("Azure DR requires soldeskadmin in sol-dr-was-config")
 db_user = urllib.parse.quote(
     was["DB_USER"], safe=""
 )
@@ -123,7 +123,6 @@ database_url = (
 
 env = {
     "DEMO_MODE": "false",
-    "DR_READ_ONLY": "true",
     "DR_SOURCE_HOST": rds_host,
     "CDN_IMAGE_ENABLED": "false",
     "DATABASE_URL": database_url,
