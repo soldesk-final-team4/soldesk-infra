@@ -150,6 +150,7 @@ jobs:
           bash -n k8s/bootstrap/install-argocd.sh
           bash -n k8s/bootstrap/run-argocd-bootstrap.sh
           bash -n infra/aws/scripts/terraform-stage.sh
+          bash -n infra/aws/scripts/adopt-service-dns.sh
 
   # ==========================================
   # CD: Terraform 자동 / 수동 배포 및 삭제
