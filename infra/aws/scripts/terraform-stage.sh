@@ -195,6 +195,22 @@ fi
 
 
 #------------------------------------------------------------------------------
+# Service DNS: resolve live Azure Gateway and CloudFront values for plan/apply.
+# Destroy intentionally has no Azure dependency and keeps its existing guard.
+#------------------------------------------------------------------------------
+if [[ "$STAGE" == "service-dns" && "$ACTION" != "destroy" ]]; then
+  TF_VAR_azure_gateway_public_ip=$(bash "$ROOT_DIR/infra/aws/scripts/resolve-azure-gateway-ip.sh")
+  CF_DIR="$ROOT_DIR/infra/aws/stages/cloudfront"
+  terraform -chdir="$CF_DIR" init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"
+  TF_VAR_cloudfront_domain_name=$(terraform -chdir="$CF_DIR" output -raw distribution_domain_name)
+  TF_VAR_cloudfront_hosted_zone_id=$(terraform -chdir="$CF_DIR" output -raw distribution_hosted_zone_id)
+  [[ "$TF_VAR_cloudfront_domain_name" == *.cloudfront.net ]]
+  [[ "$TF_VAR_cloudfront_hosted_zone_id" == Z2FDTNDATAQYW2 ]]
+  export TF_VAR_azure_gateway_public_ip TF_VAR_cloudfront_domain_name TF_VAR_cloudfront_hosted_zone_id
+  echo "Live Azure Gateway Public IP: $TF_VAR_azure_gateway_public_ip"
+fi
+
+#------------------------------------------------------------------------------
 # Terraform Plan
 #------------------------------------------------------------------------------
 
@@ -232,6 +248,13 @@ terraform -chdir="$TF_DIR" plan \
   -input=false \
   -lock-timeout=5m \
   -out="$PLAN_FILE"
+
+if [[ "$STAGE" == "service-dns" && "$ACTION" == "apply" ]]; then
+  terraform -chdir="$TF_DIR" show -json "$PLAN_FILE" | jq -e '
+    (.resource_changes | type == "array") and
+    all(.resource_changes[]; (.change.actions | index("delete")) == null)
+  ' >/dev/null || { echo "ERROR: Service DNS plan contains deletion/replacement." >&2; exit 1; }
+fi
 
 terraform -chdir="$TF_DIR" apply \
   -input=false \

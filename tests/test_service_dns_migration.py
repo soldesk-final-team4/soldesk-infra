@@ -20,12 +20,20 @@ case "$1:$2" in
   *) exit 99;;
 esac
 """
+AZ = """#!/bin/bash
+set -eu
+echo "azure-live-lookup $*" >> "$TRACE_FILE"
+[[ "${AZ_FAIL:-0}" == 0 ]]
+echo '{"ip":"20.249.44.130","state":"Succeeded"}'
+"""
 TF = """#!/bin/bash
 set -eu
 printf '%s\\n' "$*" >> "$TRACE_FILE"
 shift
 case "$1" in
-  init|import|plan|apply) ;;
+  init|import|apply) ;;
+  plan) echo "plan-ip=${TF_VAR_azure_gateway_public_ip:-}" >> "$TRACE_FILE";;
+  show) printf '%s\\n' "$TEST_PLAN_JSON";;
   "state") [[ "$2" == pull ]]; cat "$STATE_FILE";;
   output)
     case "${@: -1}" in
@@ -67,7 +75,7 @@ class ServiceDNSMigrationTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         directory = Path(tmp.name)
-        for name, script in (("aws", AWS), ("terraform", TF)):
+        for name, script in (("aws", AWS), ("terraform", TF), ("az", AZ)):
             exe = directory / name
             exe.write_text(script)
             exe.chmod(0o755)
@@ -82,6 +90,8 @@ class ServiceDNSMigrationTests(unittest.TestCase):
                            for name in ("primary", "secondary")]
         self.env = {**os.environ, "PATH": str(directory) + ":" + os.environ["PATH"],
                     "TF_STATE_BUCKET": "test-bucket",
+                    "AZURE_SUBSCRIPTION_ID": "mock-subscription",
+                    "TEST_PLAN_JSON": '{"resource_changes":[]}',
                     "TF_VAR_azure_gateway_public_ip": "192.0.2.6",
                     "LIVE_FILE": str(self.live_file),
                     "STATE_FILE": str(self.state_file), "TRACE_FILE": str(self.trace)}
@@ -168,6 +178,19 @@ class ServiceDNSMigrationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("destroy-only.invalid", self.commands())
         self.assertNotIn("192.0.2.1", self.commands())
+        self.assertIn("plan-ip=20.249.44.130", self.commands())
+
+    def test_apply_refuses_stale_fallback_if_azure_lookup_fails(self):
+        self.env["AZ_FAIL"] = "1"
+        result = self.run_script("terraform-stage.sh", "service-dns", "apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(" apply ", self.commands())
+
+    def test_apply_refuses_delete_plan(self):
+        self.env["TEST_PLAN_JSON"] = '{"resource_changes":[{"change":{"actions":["delete","create"]}}]}'
+        result = self.run_script("terraform-stage.sh", "service-dns", "apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(" apply ", self.commands())
 
 
 if __name__ == "__main__":

@@ -44,6 +44,12 @@ jobs:
       IDENTITY_CLIENT_ID: ${{ vars.AZURE_DR_IDENTITY_CLIENT_ID }}
 
       IMAGE_TAG: ${{ inputs.image_tag }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_DR_KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      TAILSCALE_ROUTES: ${{ vars.AZURE_DR_TAILSCALE_ROUTES || '10.20.21.0/24' }}
+      TAILSCALE_TAG: ${{ vars.AZURE_DR_TAILSCALE_TAG || 'tag:sol-azure-dr' }}
 
     steps:
       # ====================================
@@ -97,10 +103,13 @@ jobs:
 
           bash -n dr/azure/install-docker.sh
           bash -n dr/azure/deploy.sh
+          bash -n dr/azure/install-tailscale.sh
+          bash -n infra/azure/scripts/resolve-aws-rds-ip.sh
+          bash -n infra/azure/scripts/sync-keyvault-network.sh
           bash -n dr/azure/healthcheck.sh
 
           python3 -m py_compile \
-            dr/azure/configure-secrets.py
+            dr/azure/configure-secrets.py dr/azure/configure-tailscale.py
 
           WEB_IMAGE=sol-web:check \
           WAS_IMAGE=sol-was:check \
@@ -117,6 +126,24 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify persistent Key Vault APP subnet access
+        run: bash infra/azure/scripts/sync-keyvault-network.sh verify
+
+      - name: AWS OIDC for RDS route validation
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Resolve live RDS IP for connectivity check
+        shell: bash
+        run: |
+          set -euo pipefail
+          ip=$(bash infra/azure/scripts/resolve-aws-rds-ip.sh required)
+          echo "RDS_IP=$ip" >> "$GITHUB_ENV"
+          echo "Live RDS private IPv4: $ip"
 
       # ====================================
       # 08. VM 상태 및 관리 ID 확인
@@ -161,6 +188,8 @@ jobs:
           tar -czf /tmp/azure-dr.tar.gz \
             -C dr/azure \
             install-docker.sh \
+            install-tailscale.sh \
+            configure-tailscale.py \
             configure-secrets.py \
             compose.yaml \
             deploy.sh \
@@ -180,10 +209,13 @@ jobs:
             echo 'rm -f /tmp/azure-dr.tar.gz'
             echo 'cd /opt/soldesk-dr/azure'
 
-            printf 'bash deploy.sh %q %q %q\n' \
+            printf 'bash deploy.sh %q %q %q %q %q %q\n' \
               "$KEY_VAULT_NAME" \
               "$IDENTITY_CLIENT_ID" \
-              "$IMAGE_TAG"
+              "$IMAGE_TAG" \
+              "$TAILSCALE_ROUTES" \
+              "$TAILSCALE_TAG" \
+              "$RDS_IP"
 
             echo 'echo SOL_DR_DEPLOY_SUCCESS'
 
@@ -217,6 +249,14 @@ jobs:
               str(item.get("message", ""))
               for item in data.get("value", [])
           )
+
+          # Only known sanitized markers, never raw Run Command output/secrets.
+          for marker in (
+              "SOL_DR_TAILSCALE_AUTH_SUCCESS", "SOL_DR_TAILSCALE_AUTH_FAILED",
+              "SOL_DR_TAILSCALE_RDS_TCP_SUCCESS", "SOL_DR_TAILSCALE_RDS_TCP_FAILED",
+          ):
+              if marker in messages:
+                  print(marker)
 
           if not re.search(
               r"(?m)^SOL_DR_DEPLOY_SUCCESS\s*$",

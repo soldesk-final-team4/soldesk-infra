@@ -3,8 +3,8 @@ set -euo pipefail
 
 ACTION="${1:-}"
 case "$ACTION" in
-  add|remove) ;;
-  *) echo "Usage: $0 add|remove" >&2; exit 2 ;;
+  add|remove|verify) ;;
+  *) echo "Usage: $0 add|remove|verify" >&2; exit 2 ;;
 esac
 
 : "${ARM_SUBSCRIPTION_ID:?ARM_SUBSCRIPTION_ID is required}"
@@ -37,7 +37,7 @@ VAULT=$(read_vault)
 jq -e '.properties.networkAcls | type == "object"' <<< "$VAULT" >/dev/null
 EXISTING_RULE=$(matching_rule "$VAULT")
 
-if [[ "$ACTION" == add ]]; then
+if [[ "$ACTION" == add || "$ACTION" == verify ]]; then
   # Fail closed rather than changing the persistent vault's security policy.
   if ! jq -e '.properties.publicNetworkAccess == "Enabled" and
               .properties.networkAcls.defaultAction == "Deny"' \
@@ -61,6 +61,10 @@ if [[ "$ACTION" == add ]]; then
 
   SUBNET_ID=$(jq -er '.id' <<< "$SUBNET")
   if [[ -z "$EXISTING_RULE" ]]; then
+    if [[ "$ACTION" == verify ]]; then
+      echo "::error::Missing Key Vault APP subnet rule; run Azure Infrastructure CI/CD apply." >&2
+      exit 1
+    fi
     az keyvault network-rule add "${vault_args[@]}" \
       --subnet "$SUBNET_ID" --output none
     echo "Registered APP subnet in persistent Key Vault."
@@ -82,7 +86,7 @@ fi
 # Confirm management-plane ACL state; the deployment must still check data-plane access.
 VAULT=$(read_vault)
 RULE=$(matching_rule "$VAULT")
-if [[ "$ACTION" == add && -z "$RULE" ]] ||
+if [[ ( "$ACTION" == add || "$ACTION" == verify ) && -z "$RULE" ]] ||
    [[ "$ACTION" == remove && -n "$RULE" ]]; then
   echo "::error::Key Vault APP subnet ACL did not reach the requested state."
   exit 1

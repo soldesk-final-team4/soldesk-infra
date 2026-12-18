@@ -96,16 +96,13 @@ jobs:
       - name: Get Azure Gateway Public IP
         if: inputs.operation == 'plan' || (inputs.operation == 'import-dns' && inputs.confirm_import)
         shell: bash
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: |
           set -euo pipefail
 
-          AZURE_IP=$(az network public-ip show \
-            --resource-group soldesk-rg \
-            --name SOL-DR-gw-pip \
-            --query ipAddress \
-            --output tsv)
-
-          python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$AZURE_IP"
+          export AZURE_SUBSCRIPTION_ID="${AZURE_SUBSCRIPTION_ID:?AZURE_SUBSCRIPTION_ID required}"
+          AZURE_IP=$(bash infra/aws/scripts/resolve-azure-gateway-ip.sh)
 
           echo "TF_VAR_azure_gateway_public_ip=$AZURE_IP" >> "$GITHUB_ENV"
           echo "Azure Gateway Public IP: $AZURE_IP"
