@@ -51,7 +51,8 @@ for ((i=1; i<=MAX_RETRIES; i++)); do
     if [[ "$WEB_RUNNING" == "true" &&
           "$WAS_RUNNING" == "true" ]] &&
         check_http "$WEB_URL" &&
-        check_http "$HEALTH_URL"; then
+        check_http "$HEALTH_URL" &&
+        check_http "http://127.0.0.1/api/dr-ready"; then
 
         echo "WEB container: PASS"
         echo "WAS container: PASS"

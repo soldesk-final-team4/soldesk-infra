@@ -5,6 +5,7 @@ import sys
 
 TARGETS = {
     "azurerm_route.aws_rds_live[0]": "address_prefix",
+    "azurerm_network_security_rule.db_rds_egress[0]": "destination_address_prefix",
     "azurerm_network_security_rule.db_to_aws_rds[0]": "destination_address_prefix",
     "azurerm_network_security_rule.app_rds_transit[0]": "destination_address_prefix",
 }

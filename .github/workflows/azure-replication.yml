@@ -1,0 +1,43 @@
+name: Azure DR Replication
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Prepare routers, initialize an EMPTY standby, or verify existing replication"
+        type: choice
+        required: true
+        default: verify
+        options: [verify, repair-network, bootstrap-empty]
+
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: azure-dr-application
+  cancel-in-progress: false
+
+jobs:
+  dr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          allowed-account-ids: "350353785437"
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Run selected operation
+        env:
+          OPERATION: ${{ inputs.operation }}
+          AZURE_MYSQL_SERVER_NAME: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
+          AZURE_MYSQL_ADMIN_PASSWORD: ${{ inputs.operation != 'repair-network' && secrets.AZURE_MYSQL_ADMIN_PASSWORD || '' }}
+          SOL_AZURE_REPL_PASSWORD: ${{ inputs.operation == 'bootstrap-empty' && secrets.SOL_AZURE_REPL_PASSWORD || '' }}
+          AZURE_DR_READER_PASSWORD: ${{ inputs.operation == 'bootstrap-empty' && secrets.AZURE_DR_READER_PASSWORD || '' }}
+        run: bash dr/azure/dr.sh "$OPERATION"

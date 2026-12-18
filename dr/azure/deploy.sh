@@ -104,7 +104,7 @@ echo "[STEP 2] Key Vault and ECR authentication"
     configure-secrets.py \
     "$KEY_VAULT_NAME" \
     "$IDENTITY_CLIENT_ID" \
-    "$REGISTRY"
+    "$REGISTRY" "${7:?RDS hostname required}" "${8:?Azure MySQL hostname required}"
 
 # ==========================================
 # 08. Docker Compose 구성 검증

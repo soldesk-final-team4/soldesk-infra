@@ -38,6 +38,22 @@ resource "azurerm_subnet_route_table_association" "db_dr" {
   route_table_id = azurerm_route_table.db_dr.id
 }
 
+# The DB subnet needs its own egress grant. Keep the original APP rule in place.
+resource "azurerm_network_security_rule" "db_rds_egress" {
+  count                       = var.aws_rds_private_ip == null ? 0 : 1
+  name                        = "Allow-MySQL-To-AWS-RDS"
+  priority                    = 100
+  direction                   = "Outbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "3306"
+  source_address_prefix       = local.subnets.db
+  destination_address_prefix  = local.aws_rds_destination
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.this["db"].name
+}
+
 resource "azurerm_network_security_rule" "db_to_aws_rds" {
   count                       = var.aws_rds_private_ip == null ? 0 : 1
   name                        = "Allow-MySQL-To-AWS-RDS"

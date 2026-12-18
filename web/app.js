@@ -10,6 +10,9 @@ let config, me=null, token=sessionStorage.getItem('sd_token')||'', renderId=0, n
 const has = group => !!me?.groups?.includes(group);
 function notify(s){const n=$('#notice');n.textContent=s;n.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>n.hidden=true,4500);}
 async function api(path, options={}){
+  if(config?.read_only && !['GET','HEAD','OPTIONS'].includes((options.method||'GET').toUpperCase())){
+    throw new Error('현재 조회만 가능합니다. 복구 후 다시 시도해 주세요.');
+  }
   const headers={'Accept':'application/json',...(options.body && !(options.body instanceof FormData)?{'Content-Type':'application/json'}:{}),...(token?{'Authorization':'Bearer '+token}:{})};
   const res=await fetch('/api'+path,{...options,headers});
   const data=await res.json().catch(()=>({}));
@@ -99,5 +102,8 @@ async function admin(id,params){
 }
 function denied(group){root.innerHTML=page('접근 권한이 없습니다',group+' 그룹의 로그인 계정이 필요합니다.')+`<section class="shell section">${empty('상단에서 로그인하거나 식당 찾기로 돌아가세요.')}</section>`;}
 async function render(){const id=++renderId;const [path,params='']=location.hash.slice(1).split('?');try{if(/^restaurant\/\d+$/.test(path))await detail(path.split('/')[1],id);else if(path==='my')await my(id);else if(path==='owner')await owner(id);else if(path==='admin')await admin(id,params);else await home(params,id);}catch(e){if(id===renderId)root.innerHTML=page('서비스 안내','요청을 완료하지 못했습니다.')+`<div class="shell section">${empty(e.message)}<a class="btn secondary" href="#home">식당 찾기</a></div>`;}}
-async function start(){try{config=await api('/config');$('#demo-banner').hidden=!config.demo;if(!config.demo){try{await callback();}catch(e){notify(e.message);}}if(token){try{me=await api('/me');}catch(e){notify(e.message);}}nav();if(me&&!me.groups.some(g=>['MEMBER','OWNER','ADMIN'].includes(g)))notify('그룹 권한이 배정되지 않았습니다. 관리자에게 문의하세요.');window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render();});render();}catch(e){root.innerHTML=`<div class="shell section">${empty('서비스 연결 실패: '+e.message)}</div>`;}}
+async function start(){try{config=await api('/config');const banner=$('#demo-banner');
+  banner.hidden=!(config.demo||config.read_only);
+  if(config.read_only)banner.textContent='서비스 복구 중에는 조회만 가능합니다. 최근 변경 사항이 보이지 않을 수 있습니다.';
+  if(!config.demo){try{await callback();}catch(e){notify(e.message);}}if(token){try{me=await api('/me');}catch(e){notify(e.message);}}nav();if(me&&!me.groups.some(g=>['MEMBER','OWNER','ADMIN'].includes(g)))notify('그룹 권한이 배정되지 않았습니다. 관리자에게 문의하세요.');window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render();});render();}catch(e){root.innerHTML=`<div class="shell section">${empty('서비스 연결 실패: '+e.message)}</div>`;}}
 start();

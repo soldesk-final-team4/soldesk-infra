@@ -37,6 +37,7 @@ jobs:
 
     env:
       AZURE_RESOURCE_GROUP: soldesk-rg
+      MYSQL_SERVER: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
       AZURE_VM_NAME: SOL-DR-app-vm
 
       KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
@@ -144,6 +145,11 @@ jobs:
         run: |
           set -euo pipefail
           ip=$(bash infra/azure/scripts/resolve-aws-rds-ip.sh required)
+          rds=$(aws rds describe-db-instances --db-instance-identifier sol-rds-mysql --query 'DBInstances[0].Endpoint.Address' --output text)
+          mysql=$(az mysql flexible-server show -g soldesk-rg -n "$MYSQL_SERVER" --query fullyQualifiedDomainName -o tsv)
+          [[ "$rds" == sol-rds-mysql.*.ap-northeast-2.rds.amazonaws.com && "$mysql" == "$MYSQL_SERVER.mysql.database.azure.com" ]]
+          echo "RDS_HOST=$rds" >> "$GITHUB_ENV"
+          echo "MYSQL_HOST=$mysql" >> "$GITHUB_ENV"
           echo "RDS_IP=$ip" >> "$GITHUB_ENV"
           echo "Live RDS private IPv4: $ip"
 
@@ -213,13 +219,13 @@ jobs:
             echo 'rm -f /tmp/azure-dr.tar.gz'
             echo 'cd /opt/soldesk-dr/azure'
 
-            printf 'bash deploy.sh %q %q %q %q %q %q\n' \
+            printf 'bash deploy.sh %q %q %q %q %q %q %q %q\n' \
               "$KEY_VAULT_NAME" \
               "$IDENTITY_CLIENT_ID" \
               "$IMAGE_TAG" \
               "$TAILSCALE_ROUTES" \
               "$TAILSCALE_TAG" \
-              "$RDS_IP"
+              "$RDS_IP" "$RDS_HOST" "$MYSQL_HOST"
 
             echo 'echo SOL_DR_DEPLOY_SUCCESS'
 

@@ -18,7 +18,11 @@ variable "evaluate_target_health" {
   description = "Route 53 Alias Target Health Evaluation"
   type        = bool
   nullable    = false
-  default     = false
+  default     = true
+  validation {
+    condition     = var.evaluate_target_health
+    error_message = "The apex failover alias must evaluate the aws-health record."
+  }
 }
 
 #------------------------------------------------------------------------------

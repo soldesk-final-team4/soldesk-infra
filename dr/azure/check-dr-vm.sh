@@ -23,7 +23,7 @@ ip -4 route show table 52 2>/dev/null | grep -E '10\.10\.' | head -n 6 || true
 echo "=== WEB/WAS containers ==="
 docker ps -a --filter name=sol-web --filter name=sol-was \
   --format '{{.Names}} {{.Status}} {{.Image}}' 2>/dev/null || true
-for path in / /api/health /api/ready /api/restaurants; do
+for path in / /api/health /api/dr-ready /api/restaurants; do
   code=$(curl -s --max-time 12 -o /dev/null -w '%{http_code}' "http://127.0.0.1$path") || code=000
   echo "VM HTTP $path: $code"
 done

@@ -34,6 +34,26 @@
             }
         },
         {
+            "Sid": "UpsertServiceFailoverA",
+            "Effect": "Allow",
+            "Action": "route53:ChangeResourceRecordSets",
+            "Resource": "arn:aws:route53:::hostedzone/Z021108911LKYR6GOH71L",
+            "Condition": {
+                "ForAllValues:StringEquals": {
+                    "route53:ChangeResourceRecordSetsNormalizedRecordNames": [
+                        "soldeskdj.store"
+                    ],
+                    "route53:ChangeResourceRecordSetsRecordTypes": [
+                        "A"
+                    ],
+                    "route53:ChangeResourceRecordSetsActions": [
+                        "CREATE",
+                        "UPSERT"
+                    ]
+                }
+            }
+        },
+        {
             "Sid": "ListHealthChecks",
             "Effect": "Allow",
             "Action": "route53:ListHealthChecks",

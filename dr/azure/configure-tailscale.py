@@ -84,10 +84,10 @@ def main():
     if current is None:
         raise RuntimeError("tailscaled status unavailable")
     state = current.get("BackendState")
-    flags = ["--accept-routes=true", "--accept-dns=false", f"--advertise-routes={routes}"]
+    flags = ["--accept-routes=true", "--accept-dns=false", "--snat-subnet-routes=true", f"--advertise-routes={routes}"]
     if state in ("Running", "Stopped"):
         # A previously enrolled router is reused; don't force reauth or overwrite
-        # unrelated settings/SNAT policy.
+        # unrelated settings. Azure MySQL accepts the APP subnet source.
         if expected_tag not in ((current.get("Self") or {}).get("Tags") or []):
             raise RuntimeError("Existing node does not have the expected tailnet tag")
         if state == "Stopped":

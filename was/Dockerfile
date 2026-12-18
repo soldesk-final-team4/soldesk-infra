@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && mkdir -p /app/media \
     && chown appuser:appuser /app/media
 
-COPY app.py storage.py db_config.py notifications.py ./
+COPY app.py dr_readonly.py storage.py db_config.py notifications.py ./
 
 USER appuser
 

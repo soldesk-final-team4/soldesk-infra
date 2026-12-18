@@ -296,6 +296,7 @@ jobs:
               if length == 0 then true
               elif length == 1 and (.[0].resources | type == "array") then
                 all(.[0].resources[]; [.type,.name] != ["azurerm_route","aws_rds_live"] and
+                  [.type,.name] != ["azurerm_network_security_rule","db_rds_egress"] and
                   [.type,.name] != ["azurerm_network_security_rule","db_to_aws_rds"] and
                   [.type,.name] != ["azurerm_network_security_rule","app_rds_transit"])
               else false end
@@ -330,6 +331,7 @@ jobs:
           set -euo pipefail
           terraform plan -input=false -lock-timeout=5m -out=tfplan-rds \
             -target=azurerm_route.aws_rds_live \
+            -target=azurerm_network_security_rule.db_rds_egress \
             -target=azurerm_network_security_rule.db_to_aws_rds \
             -target=azurerm_network_security_rule.app_rds_transit
           terraform show -json tfplan-rds | python3 scripts/verify-rds-sync-plan.py "$TF_VAR_aws_rds_private_ip"

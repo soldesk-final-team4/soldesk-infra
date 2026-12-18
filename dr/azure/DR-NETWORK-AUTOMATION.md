@@ -1,5 +1,7 @@
 # SOL cross-cloud DR network automation
 
+**Read-only DR and native replication:** follow [the deployment order](READONLY-DR.md) first. The app now requires a working channel and a dedicated reader before deployment. Use the older notes below for background only.
+
 ## Scope
 
 - Azure DR application deployment installs and enables Tailscale, enrolls the VM via its existing user-assigned managed identity, persists IPv4 forwarding, accepts AWS subnet routes, advertises the Azure DB subnet, and verifies the current RDS IP via tailscale0/TCP 3306.
@@ -22,7 +24,7 @@
 
 Temporarily pause automatic deployment flags (AWS_AUTO_DEPLOY and AZURE_AUTO_DEPLOY) before merging. Apply the patch to the exact ZIP's source revision, run Terraform fmt/validate and review CI output. From Actions on main:
 
-1. Azure Infrastructure CI/CD: sync-rds-plan. Verify only the 3 allowed RDS-specific address changes (or no changes), pointing to the live RDS /32. Then sync-rds.
+1. Azure Infrastructure CI/CD: sync-rds-plan. Verify only the 4 allowed RDS-specific address changes (or no changes), pointing to the live RDS /32. Then sync-rds.
 2. AWS Infrastructure CI/CD: dns-plan. Review Route 53 health records and secondary A record. Then dns-apply. If record state ownership is missing, use existing DNS Import workflow check/import-dns only for valid existing unmanaged records; do not import anew automatically.
 3. Azure DR Application Deployment: choose the ECR tag available for both WEB and WAS. Confirm authentication, local routing and RDS TCP proof. For the local routing change alone, only this application workflow needs to run; no Terraform Apply or VM replacement is required. If Key Vault ACL verification fails, review an Azure Infrastructure CI/CD Plan, then Apply to register the subnet before retrying.
 4. DR Readiness Check and verify the actual DB-dependent API and replication separately. A green gateway or TCP probe is not proof of replication.

@@ -49,10 +49,23 @@ if (( aws_ok )); then
   if DNS=$(aws route53 list-resource-record-sets --hosted-zone-id "$ZONE" \
     --query "ResourceRecordSets[?Type=='A' && (Name=='soldeskdj.store.' || Name=='aws-health.soldeskdj.store.' || Name=='azure-health.soldeskdj.store.')]" --output json); then
     jq . <<< "$DNS" || bad=1
-    for id in $(jq -r '.[] | .HealthCheckId // empty' <<< "$DNS" | sort -u); do
+    for role in PRIMARY SECONDARY; do
+      host=aws-health.soldeskdj.store; path=/api/ready
+      if [[ $role == SECONDARY ]]; then host=azure-health.soldeskdj.store; path=/api/dr-ready; fi
+      if ! id=$(jq -er --arg role "$role" '
+        [.[] | select(.Name=="soldeskdj.store." and .Failover==$role and
+          ($role=="SECONDARY" or (.AliasTarget.EvaluateTargetHealth==true and
+           .AliasTarget.DNSName=="aws-health.soldeskdj.store.")))] |
+        if length==1 then .[0].HealthCheckId // empty else empty end' <<< "$DNS"); then
+        echo "Missing or invalid $role failover record"; bad=1; continue
+      fi
       echo "=== Health check $id ==="
-      run aws route53 get-health-check --health-check-id "$id" \
-        --query 'HealthCheck.HealthCheckConfig.{Host:FullyQualifiedDomainName,Path:ResourcePath,Type:Type,Inverted:Inverted,Disabled:Disabled}' --output json
+      if ! aws route53 get-health-check --health-check-id "$id" --output json |
+        jq -e --arg host "$host" --arg path "$path" '.HealthCheck.HealthCheckConfig |
+          .FullyQualifiedDomainName==$host and .ResourcePath==$path and .Type=="HTTPS"
+          and .Port==443 and .EnableSNI and (.Inverted|not) and (.Disabled|not)' >/dev/null; then
+        echo "Incorrect $role HTTPS health check"; bad=1
+      fi
       run aws route53 get-health-check-status --health-check-id "$id" \
         --query 'HealthCheckObservations[].StatusReport.Status' --output json
     done
@@ -112,12 +125,14 @@ probe() {
 }
 echo "=== Public HTTPS via DNS ==="
 for host in aws-health.soldeskdj.store azure-health.soldeskdj.store; do
-  for path in /api/health /api/ready /api/restaurants; do probe "$host" "$path"; done
+  ready=/api/ready
+  if [[ "$host" == azure-health.* ]]; then ready=/api/dr-ready; fi
+  for path in /api/health "$ready" /api/restaurants; do probe "$host" "$path"; done
 done
 if [[ -n "$IP" ]] && python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$IP" 2>/dev/null; then
   echo "=== Direct Gateway HTTPS (TLS + SNI, no DNS switching) ==="
   for host in azure-health.soldeskdj.store soldeskdj.store; do
-    for path in / /api/health /api/ready /api/restaurants; do
+    for path in / /api/health /api/dr-ready /api/restaurants; do
       probe "$host" "$path" --resolve "$host:443:$IP"
     done
   done

@@ -17,7 +17,7 @@ resource "azurerm_network_interface" "dr_app" {
   location            = var.location
   resource_group_name = var.resource_group_name
 
-  # IP 전달 기능 비활성화
+  # IP 전달 기능 활성화
   ip_forwarding_enabled = true
   # 가속 네트워킹 활성화
   accelerated_networking_enabled = true

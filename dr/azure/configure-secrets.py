@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -14,7 +15,11 @@ import boto3
 # 01. 실행 환경변수 설정
 # ==========================================
 
-vault, client_id, registry = sys.argv[1:4]
+vault, client_id, registry, rds_host, mysql_host = sys.argv[1:6]
+if not re.fullmatch(r"sol-rds-mysql[.][a-z0-9-]+[.]ap-northeast-2[.]rds[.]amazonaws[.]com", rds_host):
+    sys.exit("Invalid RDS source")
+if not re.fullmatch(r"[a-z0-9-]+[.]mysql[.]database[.]azure[.]com", mysql_host):
+    sys.exit("Invalid Azure server")
 
 # ==========================================
 # 02. Azure Managed Identity 인증
@@ -96,6 +101,8 @@ for key in required:
 # 05. Azure MySQL 접속 URL 생성
 # ==========================================
 
+if was["DB_USER"] != "sol_dr_reader":
+    sys.exit("Azure DR requires sol_dr_reader in sol-dr-was-config")
 db_user = urllib.parse.quote(
     was["DB_USER"], safe=""
 )
@@ -106,7 +113,7 @@ db_password = urllib.parse.quote(
 
 database_url = (
     f"mysql+pymysql://{db_user}:{db_password}"
-    "@sol-dining-dr.mysql.database.azure.com"
+    f"@{mysql_host}"
     ":3306/soldining?charset=utf8mb4"
 )
 
@@ -116,6 +123,8 @@ database_url = (
 
 env = {
     "DEMO_MODE": "false",
+    "DR_READ_ONLY": "true",
+    "DR_SOURCE_HOST": rds_host,
     "CDN_IMAGE_ENABLED": "false",
     "DATABASE_URL": database_url,
     "DB_SSL_CA": "/etc/ssl/certs/ca-certificates.crt",
