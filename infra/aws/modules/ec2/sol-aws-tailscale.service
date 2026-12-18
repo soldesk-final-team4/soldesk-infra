@@ -1,0 +1,16 @@
+[Unit]
+Description=SOL-Dining AWS Tailscale subnet router
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sol-aws-configure-tailscale
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=60s
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target
