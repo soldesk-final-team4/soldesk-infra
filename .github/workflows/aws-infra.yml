@@ -37,6 +37,8 @@ on:
           - destroy
           - db-init
           - argocd-init
+          - dns-plan
+          - dns-apply
 
       destroy_target:
         description: "Select destroy target"
@@ -150,6 +152,8 @@ jobs:
           bash -n k8s/bootstrap/install-argocd.sh
           bash -n k8s/bootstrap/run-argocd-bootstrap.sh
           bash -n infra/aws/scripts/terraform-stage.sh
+          bash -n infra/aws/scripts/adopt-service-dns.sh
+          bash -n infra/aws/scripts/resolve-azure-gateway-ip.sh
 
   # ==========================================
   # CD: Terraform 자동 / 수동 배포 및 삭제
@@ -185,10 +189,13 @@ jobs:
       TF_VAR_kubernetes_version: ${{ vars.EKS_KUBERNETES_VERSION }}
       TF_VAR_api_access_cidrs: ${{ vars.EKS_API_ACCESS_CIDRS }}
       TF_VAR_eks_admin_role_arn: ${{ vars.AWS_ROLE_ARN }}
-      TF_VAR_azure_gateway_public_ip: ${{ vars.AZURE_GATEWAY_PUBLIC_IP }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     permissions:
       contents: read
       id-token: write
+
+    outputs:
+      aws_applied: ${{ steps.terraform_apply.outcome }}
 
     concurrency:
       group: terraform-aws
@@ -196,6 +203,9 @@ jobs:
       queue: max
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       # Destroy 실행 확인
       - name: Confirm Destroy
         if: >
@@ -219,9 +229,6 @@ jobs:
         run: |
           echo "ERROR: Only full infrastructure destroy is supported."
           exit 1
-
-      - name: Checkout
-        uses: actions/checkout@v4
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -436,6 +443,27 @@ jobs:
       # EKS Controller 및 Argo CD 자동 설치
       # ======================================
 
+      - name: Azure OIDC for live service DNS
+        if: >-
+          inputs.operation == 'dns-plan' || inputs.operation == 'dns-apply' ||
+          (vars.ENABLE_ARGOCD_BOOTSTRAP == 'true' &&
+           (steps.terraform_apply.outcome == 'success' || inputs.operation == 'argocd-init'))
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Service DNS plan / apply only (no DB initialization)
+        if: inputs.operation == 'dns-plan' || inputs.operation == 'dns-apply'
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          bash infra/aws/scripts/terraform-stage.sh service-dns "${OPERATION#dns-}"
+
       - name: Bootstrap EKS Add-ons and Argo CD
         if: >-
           ${{
@@ -468,3 +496,15 @@ jobs:
           AUTO_FAILOVER_ACCEPT_DATA_LOSS: ${{ vars.DB_AUTO_FAILOVER_ACCEPT_DATA_LOSS || 'false' }}
           DB_AUTO_FAILOVER_GITHUB_TOKEN: ${{ secrets.DB_AUTO_FAILOVER_GITHUB_TOKEN }}
         run: bash db/auto-failover-control.sh arm
+
+  # The Azure workflow uses its own Terraform state/concurrency lock.
+  # Discover the live RDS after successful AWS Apply, never on destroy or plan.
+  sync-azure-rds:
+    needs: cd
+    if: github.ref == 'refs/heads/main' && needs.cd.outputs.aws_applied == 'success'
+    uses: ./.github/workflows/azure-infra.yml
+    with:
+      operation: sync-rds
+    secrets: inherit
+    permissions:
+      contents: read
