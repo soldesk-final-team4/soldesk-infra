@@ -85,7 +85,7 @@ bash dr/azure/dr.sh verify
 bash dr/azure/dr.sh bootstrap-empty
 ```
 
-Azure DR Replication의 같은 이름 작업으로 대체할 수 있습니다. RDS의 binlog 보존 시간이 48시간보다 짧으면 48시간으로 조정합니다. 배스천 사설 IP에 한정한 sol_azure_repl 계정을 만들고 일관된 스냅샷을 전송합니다. Azure의 mysql.az_replication_change_master와 mysql.az_replication_start로 TLS 복제를 구성합니다. 원본 UUID, SQL·IO 상태, 오류 번호, 지연 5초 이하, 원본 binlog 위치 반영을 확인합니다. 기존 채널은 재설정하지 않습니다.
+Azure DR Replication의 같은 이름 작업으로 대체할 수 있습니다. RDS의 binlog 보존 시간이 48시간보다 짧으면 48시간으로 조정합니다. 배스천 사설 IP에 한정한 soldining_dr_repl 계정을 확인하거나 없으면 만들고 일관된 스냅샷을 전송합니다. Azure의 mysql.az_replication_change_master와 mysql.az_replication_start로 TLS 복제를 구성합니다. 원본 UUID, SQL·IO 상태, 오류 번호, 지연 5초 이하, 원본 binlog 위치 반영을 확인합니다. 기존 채널은 재설정하지 않습니다. 복제 계정의 비밀번호는 SOL_AZURE_REPL_PASSWORD Secret에서만 읽습니다. 기존 동일 사용자라도 Host가 현재 배스천 IP와 다르면 별개의 MySQL 계정입니다. 기존 계정의 암호나 TLS 조건을 자동으로 변경하지 않으므로 정확한 Host의 계정이 이미 있으면 Secret 일치 여부와 TLS 설정을 확인하세요. 다른 Host의 계정을 삭제하거나 권한을 확대하지 않습니다.
 
 대상이 비어 있지 않고 채널이 없거나 DDL 이후 중단된 경우 자동 삭제·덮어쓰기를 하지 않습니다. 백업 및 기존 채널의 원본·좌표를 확인하고 복구하거나 별도 빈 서버로 재구축하세요.
 

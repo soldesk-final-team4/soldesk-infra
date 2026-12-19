@@ -1,10 +1,12 @@
 """Azure Data-in replication checks without a live connection to AWS."""
 
+REPLICATION_USER = "soldining_dr_repl"
+
 
 def channel_ready(row, host, allow_disconnected=True):
     if not row or not host or row.get("Source_Host") != host:
         return False
-    if (row.get("Source_User") != "sol_azure_repl" or row.get("Source_Port") != 3306
+    if (row.get("Source_User") != REPLICATION_USER or row.get("Source_Port") != 3306
             or not row.get("Source_UUID") or row.get("Source_SSL_Allowed") != "Yes"
             or row.get("Replica_SQL_Running") != "Yes" or row.get("Last_SQL_Errno") != 0):
         return False

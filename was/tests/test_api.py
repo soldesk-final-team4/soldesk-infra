@@ -148,7 +148,7 @@ def test_dr_health_checks_mysql_and_replication_without_grant_filter(client, mon
     db.execute.return_value.one.return_value = (0, 0)
     assert client.get("/api/dr-ready").status_code == 503
     db.execute.return_value.mappings.return_value.all.return_value = [dict(
-        Source_User="sol_azure_repl", Source_Host=service.DR_SOURCE, Source_Port=3306,
+        Source_User="soldining_dr_repl", Source_Host=service.DR_SOURCE, Source_Port=3306,
         Source_UUID="uuid", Source_SSL_Allowed="Yes", Replica_SQL_Running="Yes",
         Replica_IO_Running="Yes", Last_SQL_Errno=0, Last_IO_Errno=0, Seconds_Behind_Source=0)]
     assert client.get("/api/dr-ready").status_code == 200

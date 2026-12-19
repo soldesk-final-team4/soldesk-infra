@@ -19,7 +19,7 @@ from contextlib import contextmanager, ExitStack
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "was"))
-from dr_replication import channel_ready
+from dr_replication import REPLICATION_USER, channel_ready
 
 TABLES = ("restaurants", "menus", "reservations", "restaurant_requests")
 REGION = "ap-northeast-2"
@@ -155,7 +155,7 @@ def run_sql(src, dst, host, bastion, ca, bootstrap, recheck):
         repl_pw = password("SOL_AZURE_REPL_PASSWORD")
         require(16 <= len(repl_pw) <= 32 and repl_pw.isascii() and repl_pw.isprintable(),
                 "Invalid replication password")
-        account = "'sol_azure_repl'@'" + str(ipaddress.IPv4Address(bastion)) + "'"
+        account = f"'{REPLICATION_USER}'@'{ipaddress.IPv4Address(bastion)}'"
         recheck()
         config = query(src, "CALL mysql.rds_show_configuration()")
         retention = [r["value"] for r in config if r["name"] == "binlog retention hours"]
@@ -163,15 +163,15 @@ def run_sql(src, dst, host, bastion, ca, bootstrap, recheck):
         if retention[0] in (None, "NULL") or int(retention[0]) < 48:
             query(src, "CALL mysql.rds_set_configuration('binlog retention hours',48)")
         query(src, f"CREATE USER IF NOT EXISTS {account} IDENTIFIED BY %s REQUIRE SSL", (repl_pw,))
-        require(one(src, "SELECT ssl_type FROM mysql.user WHERE user='sol_azure_repl' AND host=%s",
-                    (bastion,))["ssl_type"] in ("ANY", "X509", "SPECIFIED"), "Require TLS on source")
+        require(one(src, "SELECT ssl_type FROM mysql.user WHERE user=%s AND host=%s",
+                    (REPLICATION_USER, bastion))["ssl_type"] in ("ANY", "X509", "SPECIFIED"), "Require TLS on source")
         recheck(repl_pw)
         query(src, f"GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO {account}")
         file, pos = seed(src, dst)
         recheck()
         require(one(src, "SELECT @@server_uuid AS uuid")["uuid"] == meta["uuid"], "Source changed during seed")
         query(dst, """CALL mysql.az_replication_change_master(
-              %s,'sol_azure_repl',%s,3306,%s,%s,%s)""", (host, repl_pw, file, pos, ca))
+              %s,%s,%s,3306,%s,%s,%s)""", (host, REPLICATION_USER, repl_pw, file, pos, ca))
         query(dst, "CALL mysql.az_replication_start()")
     verify(src, dst, host, meta["uuid"])
     recheck()
@@ -296,8 +296,8 @@ def main():
     def recheck(pw=None):
         require(source_ip() == ip, "Source changed. Stop and review topology")
         if pw:
-            with connect(instance, ip, host, "sol_azure_repl", pw, ca, None) as test:
-                require(one(test, "SELECT CURRENT_USER() AS u")["u"] == "sol_azure_repl@" + bastion,
+            with connect(instance, ip, host, REPLICATION_USER, pw, ca, None) as test:
+                require(one(test, "SELECT CURRENT_USER() AS u")["u"] == REPLICATION_USER + "@" + bastion,
                         "Replication account does not match the SNAT address")
 
     with ExitStack() as stack:
