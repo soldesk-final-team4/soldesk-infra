@@ -36,7 +36,7 @@ bash dr/azure/repair-router.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 tar -C dr/azure -czf "$tmp/network.tar.gz" install-tailscale.sh configure-tailscale.py \
-    configure-local-routing.sh sol-azure-local-routing.service
+    configure-local-routing.sh sol-azure-local-routing.service wait-rds-path.py
 {
   cat <<'REMOTE'
 #!/bin/bash
@@ -58,7 +58,7 @@ REMOTE
 bash -n "$tmp/run"
 az vm run-command invoke -g soldesk-rg -n SOL-DR-app-vm --command-id RunShellScript \
     --scripts @"$tmp/run" --query 'value[].message' -o tsv > "$tmp/report"
-grep -E '^SOL_DR_[A-Z_]+$' "$tmp/report" || true
+grep -E '^SOL_DR_[A-Z_]+$|^SOL_DR_RDS_WAIT attempt=[0-9]+ status=(ROUTE_PENDING|TCP_PENDING|PASS)$' "$tmp/report" || true
 grep -qx SOL_DR_TAILSCALE_RDS_TCP_SUCCESS "$tmp/report" || {
   echo "Azure VM → $ip:3306 failed. Check route approvals, stale /32 routes, ACLs, and SG." >&2
   exit 1

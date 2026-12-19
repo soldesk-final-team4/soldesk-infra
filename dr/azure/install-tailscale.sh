@@ -33,22 +33,6 @@ systemctl enable --now tailscaled
 python3 configure-tailscale.py "$vault" "$identity" "$routes" "$tag"
 # Verify again after Tailscale has applied its accepted subnet routes.
 /usr/local/sbin/sol-azure-local-routing verify
-python3 - "$rds_ip" <<'PY'
-import ipaddress, sys
-ip = ipaddress.IPv4Address(sys.argv[1])
-if not any(ip in ipaddress.IPv4Network(cidr) for cidr in ("10.10.21.0/24", "10.10.22.0/24")):
-    sys.exit("Invalid SOL RDS private IPv4")
-PY
-
-# Ensure the AWS peer is online, advertises the right private subnet, and the
-# Azure VM can reach RDS over the Tailscale path. This is NOT proof of MySQL replication.
-for i in $(seq 1 12); do
-  if ip -4 route get "$rds_ip" | grep -Eq 'dev tailscale0([[:space:]]|$)' &&
-     timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/3306"' _ "$rds_ip" 2>/dev/null; then
-    echo 'SOL_DR_TAILSCALE_RDS_TCP_SUCCESS'
-    exit 0
-  fi
-  (( i == 12 )) || sleep 5
-done
-echo 'SOL_DR_TAILSCALE_RDS_TCP_FAILED: verify AWS peer, route approval, ACL, RDS SG and MySQL port' >&2
-exit 1
+# Wait only for route/TCP convergence; do not repeat enrollment or modify any
+# resources during retries. The controller still runs the stricter check-network.
+python3 wait-rds-path.py "$rds_ip"

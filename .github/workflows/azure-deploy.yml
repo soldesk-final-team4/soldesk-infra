@@ -111,6 +111,7 @@ jobs:
           bash -n dr/azure/install-tailscale.sh
           bash -n dr/azure/configure-local-routing.sh
           python3 -m unittest discover -s tests -p test_azure_local_routing.py
+          python3 -m unittest discover -s tests -p test_azure_rds_wait.py
           bash -n infra/azure/scripts/resolve-aws-rds-ip.sh
           bash -n infra/azure/scripts/sync-keyvault-network.sh
           bash -n dr/azure/healthcheck.sh
@@ -219,6 +220,7 @@ jobs:
             -C dr/azure \
             install-docker.sh \
             install-tailscale.sh \
+            wait-rds-path.py \
             configure-local-routing.sh \
             sol-azure-local-routing.service \
             configure-tailscale.py \
@@ -291,6 +293,12 @@ jobs:
           ):
               if marker in messages:
                   print(marker)
+
+          for progress in re.findall(
+              r"(?m)^SOL_DR_RDS_WAIT attempt=\d+ status=(?:ROUTE_PENDING|TCP_PENDING|PASS)\s*$",
+              messages,
+          ):
+              print(progress.strip())
 
           for failure in re.findall(
               r"SOL_DR_DEPLOY_FAILED stage=[A-Z_]+ line=\d+ exit=\d+",

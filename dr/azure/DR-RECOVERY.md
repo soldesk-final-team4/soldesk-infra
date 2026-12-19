@@ -74,6 +74,12 @@ bash dr/azure/dr.sh repair-network
 ```
 
 SOL_DR_TAILSCALE_RDS_TCP_SUCCESS는 VM에서 RDS까지의 연결 결과입니다. DB 자체 복제는 다음 단계에서 검증합니다.
+라우터 설정 완료 후 Azure VM의 RDS 경로와 TCP 3306을 최대 300초 동안
+15초 간격(각 시도 완료 후)으로 재확인합니다. ROUTE_PENDING/TCP_PENDING은
+경로 전파 또는 연결 준비 중이라는 뜻이며, PASS가 없으면 작업을 실패 처리합니다.
+이 대기는 라우터 재설치나 장비 삭제·DB 변경을 수행하지 않습니다.
+후속 check-network의 현재 라우터·경로 승인·SG 검증을 통과해야 계속 진행합니다.
+
 
 3. Azure MySQL은 기존 `soldeskadmin` 계정을 그대로 사용합니다. Key Vault의 `sol-dr-was-config`에 있는 `DB_USER`와 `DB_PASSWORD`를 사용하며 앱 사용자와 권한을 생성·수정·삭제하지 않습니다. 기존에 만들어진 조회 계정도 삭제하지 않습니다. 매일 재생성하는 Azure MySQL의 관리자 암호와 Key Vault 값은 일치해야 합니다. 복제 작업은 `AZURE_MYSQL_SERVER_NAME`과 `AZURE_MYSQL_ADMIN_PASSWORD`를 사용합니다. 빈 대상 초기화에는 RDS 복제 전용 `SOL_AZURE_REPL_PASSWORD`(16~32자 ASCII)가 추가로 필요합니다. 관리자 암호와 다른 값을 사용하세요.
 
