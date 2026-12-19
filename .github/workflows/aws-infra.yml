@@ -203,6 +203,9 @@ jobs:
       queue: max
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       # Destroy 실행 확인
       - name: Confirm Destroy
         if: >
@@ -226,9 +229,6 @@ jobs:
         run: |
           echo "ERROR: Only full infrastructure destroy is supported."
           exit 1
-
-      - name: Checkout
-        uses: actions/checkout@v4
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -508,4 +508,3 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
-      id-token: write
