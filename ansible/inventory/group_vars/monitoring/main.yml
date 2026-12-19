@@ -9,6 +9,25 @@ website_probe_targets:
   - https://soldeskdj.store/api/ready # DB 연결까지 확인
   - https://soldeskdj.store/api/health
 
+# 통합 대시보드의 AWS 상태. soldeskdj.store는 전환되면 Azure를 가리키므로 따로 본다.
+aws_probe_targets:
+  - https://aws-health.soldeskdj.store/api/health
+  - https://aws-health.soldeskdj.store/api/ready
+
+# Azure DR 상태. Azure 인증 없이 조회한다.
+azure_probe_targets:
+  - https://azure-health.soldeskdj.store/
+  - https://azure-health.soldeskdj.store/api/health
+  - https://azure-health.soldeskdj.store/api/ready
+
+# Route 53 장애 조치가 걸린 시험용 주소
+failover_test_target: http://failover-test.soldeskdj.store/
+
+# Route 53 헬스체크. 다시 만들면 ID가 바뀐다.
+route53_health_check_ids:
+  - c1a27c8e-531f-5102-0953-eeae0df85271 # AWS
+  - fda27c8e-532e-5102-09f2-4c20d273a26c # Azure
+
 slack_channel: "#sol-alerts"
 
 # Secret은 vault.yml에 둔다 (vault.yml.example 참고)
@@ -16,3 +35,9 @@ slack_webhook_url: "{{ vault_slack_webhook_url }}"
 grafana_admin_password: "{{ vault_grafana_admin_password }}"
 aws_access_key_id: "{{ vault_aws_access_key_id }}"
 aws_secret_access_key: "{{ vault_aws_secret_access_key }}"
+
+# Azure Monitor 조회용 앱 등록. 값은 vault.yml에 둔다.
+azure_subscription_id: 06163644-fc25-4087-9e04-29dcb55e1d92
+azure_tenant_id: "{{ vault_azure_tenant_id | default('') }}"
+azure_client_id: "{{ vault_azure_client_id | default('') }}"
+azure_client_secret: "{{ vault_azure_client_secret | default('') }}"

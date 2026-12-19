@@ -1,0 +1,44 @@
+# 주소가 어느 클라우드를 가리키는지 DNS 결과로 판단한다. 1 = AWS, 2 = Azure
+groups:
+  - name: multicloud
+    interval: 15s
+    rules:
+      - record: sol:service_cloud
+        labels:
+          route: service
+        expr: >-
+          (max(probe_ip_addr_hash{job="website",instance!~".*/api/.*"} > 0)
+          == bool max(probe_ip_addr_hash{job="azure-website",instance!~".*/api/.*"} > 0)) + 1
+
+      - record: sol:service_cloud
+        labels:
+          route: failover-test
+        expr: >-
+          (max(probe_ip_addr_hash{job="failover-test"} > 0)
+          == bool max(probe_ip_addr_hash{job="azure-website",instance!~".*/api/.*"} > 0)) + 1
+
+      - alert: ServiceMovedToAzure
+        expr: sol:service_cloud{route="service"} == 2
+        labels:
+          severity: critical
+          cloud: azure
+          service: 전환
+          title: 운영 서비스가 Azure로 전환됨
+          component: Route 53
+        annotations:
+          summary: "soldeskdj.store가 Azure를 가리킴"
+          impact: "사용자가 Azure DR로 접속 중. Azure DB의 데이터를 사용함"
+          check: "통합 대시보드에서 AWS 상태와 Azure DB 확인"
+
+      - alert: FailoverTestMovedToAzure
+        expr: sol:service_cloud{route="failover-test"} == 2
+        labels:
+          severity: warning
+          cloud: azure
+          service: 전환
+          title: 전환 시험 주소가 Azure로 바뀜
+          component: Route 53
+        annotations:
+          summary: "failover-test.soldeskdj.store가 Azure를 가리킴"
+          impact: "운영 서비스 영향 없음. Route 53이 AWS를 장애로 판정함"
+          check: "통합 대시보드의 AWS 상태와 전환 이력"

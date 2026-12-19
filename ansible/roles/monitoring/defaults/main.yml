@@ -14,3 +14,7 @@ monitoring_blackbox_image: prom/blackbox-exporter:v0.30.0
 monitoring_node_exporter_image: prom/node-exporter:v1.13.1
 monitoring_yace_image: quay.io/prometheuscommunity/yet-another-cloudwatch-exporter:v0.69.0
 monitoring_aws_cli_image: amazon/aws-cli:2.43.6
+
+# azure_* 세 값이 모두 있을 때만 Azure 데이터 소스를 만든다.
+monitoring_azure_values: "{{ [azure_tenant_id, azure_client_id, azure_client_secret] | select | list }}"
+monitoring_azure_enabled: "{{ monitoring_azure_values | length == 3 }}"

@@ -60,3 +60,7 @@ dr/azure/.env
 dr/azure/.env.*
 dr/azure/__pycache__/
 dr/azure/*.pyc
+
+# Performance / HA / DR test results
+tests/results/
+tests/.venv/

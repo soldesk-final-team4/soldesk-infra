@@ -1,0 +1,13 @@
+[Unit]
+Description=SOL-Dining Azure local DB routing priority
+Wants=network-online.target
+After=network-online.target
+Before=tailscaled.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sol-azure-local-routing apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

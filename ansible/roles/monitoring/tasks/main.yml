@@ -22,6 +22,15 @@
     quiet: true
   no_log: true
 
+- name: Check that Azure credentials are all set or all empty
+  ansible.builtin.assert:
+    that:
+      - monitoring_azure_values | length in [0, 3]
+      - "'REPLACE_ME' not in monitoring_azure_values"
+    fail_msg: "Set all three vault_azure_* values, or none of them."
+    quiet: true
+  no_log: true
+
 - name: Write configuration files
   ansible.builtin.import_tasks: configure.yml
 

@@ -66,48 +66,10 @@ if [[ "${BOOTSTRAP_ACTION}" == "destroy" ]]; then
     # Route 53 Service DNS 삭제
     # ------------------------------------------
 
-    DNS_DIR="${ROOT_DIR}/infra/aws/stages/service-dns"
-
-    terraform -chdir="${DNS_DIR}" init \
-        -input=false \
-        -backend-config="bucket=${TF_STATE_BUCKET}"
-
-    DNS_RECORD="$(terraform -chdir="${DNS_DIR}" state pull |
-        jq -cs '
-            [.[] | .resources[] |
-                select(
-                    .module == null and
-                    .mode == "managed" and
-                    .type == "aws_route53_record" and
-                    .name == "web"
-                ) |
-                .instances[] | .attributes
-            ] |
-            if length == 0 then null
-            elif length == 1 then .[0]
-            else error("Unexpected DNS record count")
-            end
-        ')"
-
-    if [[ "${DNS_RECORD}" != "null" ]]; then
-
-        TF_VAR_cloudfront_domain_name="$(printf '%s' "${DNS_RECORD}" |
-            jq -er '.alias[0].name | select(length > 0)')"
-
-        TF_VAR_cloudfront_hosted_zone_id="$(printf '%s' "${DNS_RECORD}" |
-            jq -er '.alias[0].zone_id | select(length > 0)')"
-
-        export TF_VAR_cloudfront_domain_name
-        export TF_VAR_cloudfront_hosted_zone_id
-
-        bash "${ROOT_DIR}/infra/aws/scripts/terraform-stage.sh" \
-            service-dns destroy
-
-    else
-
-        echo "No managed Route 53 record. Skipping DNS destroy."
-
-    fi
+    # Stage 내부에서 전체 DNS state를 검사한다. web 생성에 실패했더라도
+    # 이미 생성된 health DNS/health check를 누락하지 않는다.
+    bash "${ROOT_DIR}/infra/aws/scripts/terraform-stage.sh" \
+        service-dns destroy
 
     # ------------------------------------------
     # CloudFront / WAF / OAC / Free Plan 삭제

@@ -1,6 +1,16 @@
 name: Azure Infrastructure CI/CD
 
 on:
+  workflow_call:
+    inputs:
+      operation:
+        description: "Cross-cloud RDS route synchronization"
+        type: string
+        required: true
+      confirm_destroy:
+        type: boolean
+        default: false
+
   pull_request:
     branches: [main]
     paths:
@@ -23,6 +33,8 @@ on:
         options:
           - plan
           - apply
+          - sync-rds-plan
+          - sync-rds
           - destroy-plan
           - destroy
       confirm_destroy:
@@ -49,17 +61,24 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
 
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+      - run: |
+          bash -n scripts/sync-keyvault-network.sh
+          bash -n scripts/resolve-aws-rds-ip.sh
+          python3 -m py_compile scripts/verify-rds-sync-plan.py
 
   cd:
     name: Terraform CD
+    outputs:
+      network_ready: ${{ steps.network_ready.outputs.ready }}
     needs: ci
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
+      (inputs.operation == 'sync-rds' || github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && vars.AZURE_AUTO_DEPLOY == 'true'))
 
     runs-on: ubuntu-latest
@@ -73,7 +92,7 @@ jobs:
       cancel-in-progress: false
 
     env:
-      OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'apply' }}
+      OPERATION: ${{ inputs.operation || 'plan' }}
       CONFIRM_DESTROY: ${{ inputs.confirm_destroy }}
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
@@ -81,9 +100,12 @@ jobs:
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       TF_STATE_ACCOUNT: ${{ vars.AZURE_TF_STATE_ACCOUNT }}
+      AZURE_DR_KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
 
       TF_VAR_mysql_server_name: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
       TF_VAR_mysql_admin_password: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
       TF_VAR_dr_identity_id: ${{ vars.AZURE_DR_IDENTITY_ID }}
 
       # Azure DR TLS Configuration
@@ -96,13 +118,14 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ vars.TF_VERSION }}
+          terraform_wrapper: false
 
       - name: Validate operation and required configuration
         shell: bash
         run: |
           set -euo pipefail
           case "$OPERATION" in
-            plan|apply|destroy-plan) ;;
+            plan|apply|sync-rds-plan|sync-rds|destroy-plan) ;;
             destroy)
               if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$CONFIRM_DESTROY" != true ]]; then
                 echo "ERROR: Manual destroy requires confirm_destroy=true."
@@ -129,6 +152,13 @@ jobs:
             fi
           done
 
+          if [[ "$OPERATION" == apply || "$OPERATION" == destroy ]]; then
+            if [[ ! "$AZURE_DR_KEY_VAULT_NAME" =~ ^[a-zA-Z0-9-]+$ ]]; then
+              echo "::error::Missing or invalid AZURE_DR_KEY_VAULT_NAME"
+              exit 1
+            fi
+          fi
+
           case "$TF_VAR_dr_https_require_sni" in
             true|false) ;;
             *)
@@ -136,6 +166,96 @@ jobs:
               exit 1
               ;;
           esac
+
+      - name: Azure Login for Infrastructure Operations
+        if: env.OPERATION == 'plan' || env.OPERATION == 'apply' || env.OPERATION == 'sync-rds-plan' || env.OPERATION == 'sync-rds' || env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: AWS OIDC for live RDS discovery
+        if: env.OPERATION == 'plan' || env.OPERATION == 'apply' || env.OPERATION == 'sync-rds-plan' || env.OPERATION == 'sync-rds'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Resolve live AWS RDS private IPv4
+        id: live_rds
+        if: env.OPERATION == 'plan' || env.OPERATION == 'apply' || env.OPERATION == 'sync-rds-plan' || env.OPERATION == 'sync-rds'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode=allow-absent
+          if [[ "$OPERATION" == sync-rds || "$OPERATION" == sync-rds-plan ]]; then mode=required; fi
+          ip=$(bash scripts/resolve-aws-rds-ip.sh "$mode")
+          if [[ -n "$ip" ]]; then
+            echo "TF_VAR_aws_rds_private_ip=$ip" >> "$GITHUB_ENV"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "Live AWS RDS private IP: $ip"
+          else
+            echo "No RDS yet: Azure cross-cloud route creation deferred."
+          fi
+
+      # Terraform 밖에서 생성된 Bastion 때문에 부분 Destroy가 발생하지 않도록
+      # 실제 리소스를 읽기 전용으로 검사한다. 자동 삭제는 하지 않는다.
+      - name: Check external Bastion before destroy
+        if: env.OPERATION == 'destroy-plan' || env.OPERATION == 'destroy'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # infra/azure/variables.tf 및 main.tf의 프로젝트 기본값과 일치
+          RG="soldesk-rg"
+          VNET_ID="/subscriptions/${ARM_SUBSCRIPTION_ID}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/SOL-vnet"
+
+          BASTION_IDS=$(az resource list \
+            --subscription "$ARM_SUBSCRIPTION_ID" \
+            --resource-group "$RG" \
+            --resource-type Microsoft.Network/bastionHosts \
+            --query '[].id' --output tsv --only-show-errors)
+
+          BLOCKED=false
+          if [[ -n "$BASTION_IDS" ]]; then
+            while IFS= read -r BASTION_ID; do
+              [[ -n "$BASTION_ID" ]] || continue
+
+              # 실제 오류에서 확인된 Bastion 이름 및 같은 VNet에 연결된
+              # 리소스 그룹 내 다른 Bastion도 확인한다.
+              NAME="${BASTION_ID##*/}"
+              if [[ "${NAME,,}" == "sol-vnet-bastion" ]]; then
+                LINKED=true
+              else
+                DETAILS=$(az resource show --ids "$BASTION_ID" \
+                  --subscription "$ARM_SUBSCRIPTION_ID" \
+                  --output json --only-show-errors)
+                LINKED=$(jq -r --arg v "${VNET_ID,,}" '
+                  [
+                    (.properties.virtualNetwork.id // ""),
+                    (.properties.ipConfigurations[]?.properties.subnet.id // "")
+                  ]
+                  | any(.[]; (ascii_downcase == $v) or
+                              (ascii_downcase | startswith($v + "/subnets/")))
+                ' <<< "$DETAILS")
+              fi
+
+              if [[ "$LINKED" == true ]]; then
+                echo "::error::External Bastion blocks SOL-vnet deletion: $BASTION_ID"
+                BLOCKED=true
+              fi
+            done <<< "$BASTION_IDS"
+          fi
+
+          if [[ "$BLOCKED" == true ]]; then
+            echo "Inspect and remove the dedicated Bastion only after confirming it is not shared."
+            echo "No Terraform destroy was started by this run."
+            exit 1
+          fi
+
+          echo "Bastion preflight: PASS (no blocking Bastion found in $RG)"
 
       - name: Prepare Azure DR TLS Certificate
         shell: bash
@@ -170,6 +290,26 @@ jobs:
           terraform init -input=false \
             -backend-config="storage_account_name=${TF_STATE_ACCOUNT}"
 
+      - name: Protect existing cross-cloud routes if RDS is absent
+        if: env.OPERATION == 'plan' || env.OPERATION == 'apply'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${TF_VAR_aws_rds_private_ip:-}" ]]; then
+            terraform state pull | jq -es '
+              if length == 0 then true
+              elif length == 1 and (.[0].resources | type == "array") then
+                all(.[0].resources[]; [.type,.name] != ["azurerm_route","aws_rds_live"] and
+                  [.type,.name] != ["azurerm_network_security_rule","db_rds_egress"] and
+                  [.type,.name] != ["azurerm_network_security_rule","db_to_aws_rds"] and
+                  [.type,.name] != ["azurerm_network_security_rule","app_rds_transit"])
+              else false end
+            ' >/dev/null || {
+              echo "::error::RDS is absent but DR routes already exist. Refusing to delete them during normal apply."
+              exit 1
+            }
+          fi
+
       - name: Terraform Plan
         if: env.OPERATION == 'plan' || env.OPERATION == 'apply'
         run: terraform plan -input=false -lock-timeout=5m -out=tfplan
@@ -179,8 +319,53 @@ jobs:
         run: terraform plan -destroy -input=false -lock-timeout=5m -out=tfplan
 
       - name: Terraform Apply
-        if: env.OPERATION == 'apply'
+        if: ${{ github.event_name == 'workflow_dispatch' && env.OPERATION == 'apply' }}
         run: terraform apply -input=false -lock-timeout=5m tfplan
+
+      - name: Register APP Subnet in persistent Key Vault
+        if: ${{ github.event_name == 'workflow_dispatch' && env.OPERATION == 'apply' }}
+        shell: bash
+        run: bash scripts/sync-keyvault-network.sh add
+
+      # Use a saved plan and refuse any non-route/NSG create or update and all deletions.
+      - name: Require the current Azure VM before scoped sync
+        if: env.OPERATION == 'sync-rds' || env.OPERATION == 'sync-rds-plan'
+        run: |
+          set -euo pipefail
+          vms=$(az vm list -g soldesk-rg --query "[?name=='SOL-DR-app-vm'].provisioningState" -o json)
+          jq -e '. == ["Succeeded"]' <<< "$vms" >/dev/null || {
+            echo "::error::SOL-DR-app-vm absent or provisioning. Complete Azure apply first, then retry sync-rds."
+            exit 1
+          }
+
+      - name: Plan scoped RDS route synchronization
+        if: env.OPERATION == 'sync-rds' || env.OPERATION == 'sync-rds-plan'
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform plan -input=false -lock-timeout=5m -out=tfplan-rds \
+            -target=azurerm_route.aws_rds_live \
+            -target=azurerm_network_security_rule.db_rds_egress \
+            -target=azurerm_network_security_rule.db_to_aws_rds \
+            -target=azurerm_network_security_rule.app_rds_transit
+          terraform show -json tfplan-rds | python3 scripts/verify-rds-sync-plan.py "$TF_VAR_aws_rds_private_ip"
+
+      - name: Apply scoped RDS route synchronization
+        if: env.OPERATION == 'sync-rds'
+        run: terraform apply -input=false -lock-timeout=5m tfplan-rds
+
+      - name: Prepare DR only after an applied plan with a live source
+        id: network_ready
+        if: >-
+          success() && steps.live_rds.outputs.found == 'true' &&
+          (env.OPERATION == 'sync-rds' ||
+           (github.event_name == 'workflow_dispatch' && env.OPERATION == 'apply'))
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Remove APP Subnet rule from persistent Key Vault
+        if: env.OPERATION == 'destroy' && env.CONFIRM_DESTROY == 'true'
+        shell: bash
+        run: bash scripts/sync-keyvault-network.sh remove
 
       - name: Terraform Destroy
         if: env.OPERATION == 'destroy' && env.CONFIRM_DESTROY == 'true'
@@ -190,5 +375,17 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -f tfplan
+          rm -f tfplan tfplan-rds
           rm -f "${RUNNER_TEMP}/sol-dr-tls.pfx"
+
+  prepare-dr:
+    needs: cd
+    if: needs.cd.result == 'success' && needs.cd.outputs.network_ready == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/azure-replication.yml
+    with:
+      operation: repair-network
+      daily: true
+    secrets: inherit

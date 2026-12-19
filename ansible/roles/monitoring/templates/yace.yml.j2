@@ -16,13 +16,20 @@ discovery:
       metrics:
         - name: CPUUtilization
           statistics: [Average]
-        - name: StatusCheckFailed
-          statistics: [Maximum]
         # DB 대시보드의 네트워크 그래프용. 5분 합계(바이트)라서 쿼리에서 300으로 나눈다.
         - name: NetworkIn
           statistics: [Sum]
         - name: NetworkOut
           statistics: [Sum]
+
+    - type: AWS/EC2
+      regions: [{{ aws_region }}]
+      dimensionNameRequirements: [InstanceId]
+      period: 60
+      length: 600
+      metrics:
+        - name: StatusCheckFailed
+          statistics: [Maximum]
 
     - type: AWS/RDS
       regions: [{{ aws_region }}]
@@ -69,7 +76,7 @@ discovery:
     - type: AWS/ApplicationELB
       regions: [{{ aws_region }}]
       dimensionNameRequirements: [LoadBalancer, TargetGroup]
-      period: 300
+      period: 60
       length: 600
       metrics:
         - name: UnHealthyHostCount
@@ -128,6 +135,23 @@ static:
 ] %}
       - name: {{ metric }}
         statistics: [Maximum]
+        period: 60
+        length: 600
+        nilToZero: false
+{% endfor %}
+    
+  # Route 53 지표는 us-east-1에만 있다
+{% for id in route53_health_check_ids %}
+  - name: route53_{{ loop.index }}
+    namespace: AWS/Route53
+    regions:
+      - us-east-1
+    dimensions:
+      - name: HealthCheckId
+        value: {{ id }}
+    metrics:
+      - name: HealthCheckStatus
+        statistics: [Minimum]
         period: 60
         length: 600
         nilToZero: false

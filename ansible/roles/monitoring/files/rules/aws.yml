@@ -1,59 +1,91 @@
-# CloudWatch 지표는 5분 단위로 가져오므로 알림이 몇 분 늦다.
 groups:
   - name: aws
     rules:
       - alert: AwsAlbUnhealthyTarget
         expr: aws_applicationelb_un_healthy_host_count_maximum > 0
-        for: 1m
         labels:
           severity: critical
+          service: 웹사이트
+          title: ALB 뒤의 Pod 비정상
+          component: ALB 대상 그룹
         annotations:
-          summary: "ALB 비정상 대상 {{ $value }}개 ({{ $labels.dimension_TargetGroup }})"
+          summary: "비정상 대상 {{ $value }}개 ({{ $labels.dimension_TargetGroup }})"
+          impact: "남은 정상 Pod로 버티는 상태. 모두 비정상이면 접속 불가"
+          check: "kubectl get pods -n sol-dining → 재시작 횟수와 readiness 실패"
 
       - alert: AwsAlbTarget5xx
         expr: aws_applicationelb_httpcode_target_5_xx_count_sum > 10
         for: 1m
         labels:
           severity: warning
+          service: 웹사이트
+          title: 서버 오류(5xx) 증가
+          component: sol-web · sol-was
         annotations:
-          summary: "대상 5xx 응답이 5분에 {{ $value }}건 ({{ $labels.dimension_LoadBalancer }})"
+          summary: "5분 동안 5xx {{ $value }}건"
+          impact: "일부 사용자의 요청이 실패"
+          check: "sol-was Pod 로그의 오류, DB 대시보드"
 
       - alert: AwsRdsCpuHigh
         expr: aws_rds_cpuutilization_average > 80
         for: 5m
         labels:
           severity: warning
+          service: DB
+          title: RDS CPU 과부하
+          component: RDS
         annotations:
-          summary: "RDS {{ $labels.dimension_DBInstanceIdentifier }} CPU {{ $value | humanize }}%"
+          summary: "{{ $labels.dimension_DBInstanceIdentifier }} CPU {{ $value | humanize }}% (기준 80%)"
+          impact: "조회와 예약이 느려짐"
+          check: "DB 대시보드의 연결 수와 IOPS, 부하테스트 실행 여부"
 
       - alert: AwsRdsFreeStorageLow
         expr: aws_rds_free_storage_space_average < 2 * 1024 * 1024 * 1024
         for: 1m
         labels:
           severity: critical
+          service: DB
+          title: RDS 저장공간 부족
+          component: RDS
         annotations:
-          summary: "RDS {{ $labels.dimension_DBInstanceIdentifier }} 남은 저장공간 {{ $value | humanize1024 }}B"
+          summary: "{{ $labels.dimension_DBInstanceIdentifier }} 남은 공간 {{ $value | humanize1024 }}B (기준 2GiB)"
+          impact: "가득 차면 DB 쓰기가 멈춤"
+          check: "RDS 스토리지 자동 확장 설정, binlog 보관 기간"
 
       - alert: AwsEc2StatusCheckFailed
         expr: aws_ec2_status_check_failed_maximum > 0
-        for: 1m
         labels:
           severity: critical
+          service: 서버
+          title: EC2 서버 이상
+          component: EC2
         annotations:
-          summary: "EC2 상태 검사 실패: {{ $labels.tag_Name }} ({{ $labels.dimension_InstanceId }})"
+          summary: "{{ $labels.tag_Name }} ({{ $labels.dimension_InstanceId }}) 상태 검사 실패"
+          impact: "해당 서버의 Pod나 DB가 멈췄을 수 있음"
+          check: "EC2 콘솔 → 상태 검사 탭"
 
       - alert: AwsEc2CpuHigh
         expr: aws_ec2_cpuutilization_average > 80
         for: 5m
         labels:
           severity: warning
+          service: 서버
+          title: EC2 CPU 과부하
+          component: EC2
         annotations:
-          summary: "EC2 {{ $labels.tag_Name }} ({{ $labels.dimension_InstanceId }}) CPU {{ $value | humanize }}%"
+          summary: "{{ $labels.tag_Name }} ({{ $labels.dimension_InstanceId }}) CPU {{ $value | humanize }}% (기준 80%)"
+          impact: "응답이 느려짐"
+          check: "kubectl top pods -n sol-dining, 부하테스트 실행 여부"
 
       - alert: AwsNatPortAllocationError
         expr: aws_natgateway_error_port_allocation_sum > 0
         for: 1m
         labels:
           severity: warning
+          service: 네트워크
+          title: NAT Gateway 포트 부족
+          component: NAT Gateway
         annotations:
-          summary: "NAT Gateway 포트 할당 실패 ({{ $labels.dimension_NatGatewayId }})"
+          summary: "포트 할당 실패 {{ $value }}건 ({{ $labels.dimension_NatGatewayId }})"
+          impact: "Pod의 외부 통신(Cognito 등) 일부 실패"
+          check: "외부 연결을 많이 여는 Pod"

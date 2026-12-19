@@ -1,6 +1,6 @@
 groups:
   - name: sol-database-ha
-    interval: 30s
+    interval: 15s
 
     rules:
       # =========================================
@@ -70,15 +70,18 @@ groups:
           )
           and on()
           sol_db:replication_expected
-        for: 1m
+        for: 30s
         labels:
           severity: critical
-          service: sol-dining
-          component: rds
+          cloud: aws
+          service: DB
+          title: RDS 중단
+          component: RDS
           scope: aws-db-ha
         annotations:
-          summary: "[DB] RDS MySQL 상태 이상"
-          description: "복제가 필요한 상태에서 RDS 인스턴스가 Available 상태가 아닙니다."
+          summary: "RDS 인스턴스가 사용가능(availiable)상태가 아님"
+          impact: "RDS가 쓰기 담당이면 예약 저장 불가"
+          check: "RDS 콘솔의 인스턴스 상태와 이벤트"
 
       - alert: SolDbRdsSqlDown
         expr: |

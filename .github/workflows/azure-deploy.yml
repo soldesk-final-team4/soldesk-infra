@@ -37,6 +37,7 @@ jobs:
 
     env:
       AZURE_RESOURCE_GROUP: soldesk-rg
+      MYSQL_SERVER: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
       AZURE_VM_NAME: SOL-DR-app-vm
 
       KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
@@ -44,6 +45,12 @@ jobs:
       IDENTITY_CLIENT_ID: ${{ vars.AZURE_DR_IDENTITY_CLIENT_ID }}
 
       IMAGE_TAG: ${{ inputs.image_tag }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_DR_KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      TAILSCALE_ROUTES: ${{ vars.AZURE_DR_TAILSCALE_ROUTES || '10.20.21.0/24' }}
+      TAILSCALE_TAG: ${{ vars.AZURE_DR_TAILSCALE_TAG || 'tag:sol-azure-dr' }}
 
     steps:
       # ====================================
@@ -69,9 +76,22 @@ jobs:
             fi
           done
 
-          [[ "$KEY_VAULT_NAME" =~ ^[a-zA-Z0-9-]+$ ]]
-          [[ "$IDENTITY_CLIENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]
-          [[ "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]
+          if [[ ! "$KEY_VAULT_NAME" =~ ^[a-zA-Z0-9-]+$ ]]; then
+            echo "::error::Invalid AZURE_DR_KEY_VAULT_NAME"
+            exit 1
+          fi
+
+          if [[ ! "$IDENTITY_CLIENT_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "::error::Invalid AZURE_DR_IDENTITY_CLIENT_ID"
+            exit 1
+          fi
+
+          if [[ ! "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Invalid image_tag format"
+            exit 1
+          fi
+
+          echo "Configuration validation: PASS"
 
       # ====================================
       # 06. 자동화 코드 문법 검증
@@ -83,11 +103,21 @@ jobs:
           set -euo pipefail
 
           bash -n dr/azure/install-docker.sh
+          bash -n dr/azure/repair-network.sh
+          bash -n dr/azure/repair-router.sh
+          bash -n dr/azure/router-enroll.sh
+          python3 -m unittest discover -s tests -p test_router_enroll.py
           bash -n dr/azure/deploy.sh
+          bash -n dr/azure/install-tailscale.sh
+          bash -n dr/azure/configure-local-routing.sh
+          python3 -m unittest discover -s tests -p test_azure_local_routing.py
+          python3 -m unittest discover -s tests -p test_azure_rds_wait.py
+          bash -n infra/azure/scripts/resolve-aws-rds-ip.sh
+          bash -n infra/azure/scripts/sync-keyvault-network.sh
           bash -n dr/azure/healthcheck.sh
 
           python3 -m py_compile \
-            dr/azure/configure-secrets.py
+            dr/azure/configure-secrets.py dr/azure/configure-tailscale.py
 
           WEB_IMAGE=sol-web:check \
           WAS_IMAGE=sol-was:check \
@@ -104,6 +134,29 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify persistent Key Vault APP subnet access
+        run: bash infra/azure/scripts/sync-keyvault-network.sh verify
+
+      - name: AWS OIDC for RDS route validation
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Resolve live RDS IP for connectivity check
+        shell: bash
+        run: |
+          set -euo pipefail
+          ip=$(bash infra/azure/scripts/resolve-aws-rds-ip.sh required)
+          rds=$(aws rds describe-db-instances --db-instance-identifier sol-rds-mysql --query 'DBInstances[0].Endpoint.Address' --output text)
+          mysql=$(az mysql flexible-server show -g soldesk-rg -n "$MYSQL_SERVER" --query fullyQualifiedDomainName -o tsv)
+          [[ "$rds" == sol-rds-mysql.*.ap-northeast-2.rds.amazonaws.com && "$mysql" == "$MYSQL_SERVER.mysql.database.azure.com" ]]
+          echo "RDS_HOST=$rds" >> "$GITHUB_ENV"
+          echo "MYSQL_HOST=$mysql" >> "$GITHUB_ENV"
+          echo "RDS_IP=$ip" >> "$GITHUB_ENV"
+          echo "Live RDS private IPv4: $ip"
 
       # ====================================
       # 08. VM 상태 및 관리 ID 확인
@@ -136,6 +189,24 @@ jobs:
           print("Managed Identity verification: PASS")
           PY
 
+      # A manual deploy can run without a preceding apply or sync-rds.
+      - name: Repair current AWS and Azure subnet routers
+        id: routers
+        shell: bash
+        env:
+          AZURE_DR_IDENTITY_CLIENT_ID: ${{ env.IDENTITY_CLIENT_ID }}
+          AZURE_DR_TAILSCALE_ROUTES: ${{ env.TAILSCALE_ROUTES }}
+          AZURE_DR_TAILSCALE_TAG: ${{ env.TAILSCALE_TAG }}
+        run: bash dr/azure/dr.sh repair-network
+
+      - name: Verify current AWS peer, routes, RDS security group and TCP before deploy
+        if: >-
+          (!cancelled()) &&
+          (steps.routers.outcome == 'success' || steps.routers.outcome == 'failure')
+        env:
+          TS_ROUTES_READ_TOKEN: ${{ secrets.TS_ROUTES_READ_TOKEN }}
+        run: bash dr/azure/dr.sh check-network
+
       # ====================================
       # 09. 배포 파일 패키징
       # ====================================
@@ -148,6 +219,11 @@ jobs:
           tar -czf /tmp/azure-dr.tar.gz \
             -C dr/azure \
             install-docker.sh \
+            install-tailscale.sh \
+            wait-rds-path.py \
+            configure-local-routing.sh \
+            sol-azure-local-routing.service \
+            configure-tailscale.py \
             configure-secrets.py \
             compose.yaml \
             deploy.sh \
@@ -167,10 +243,13 @@ jobs:
             echo 'rm -f /tmp/azure-dr.tar.gz'
             echo 'cd /opt/soldesk-dr/azure'
 
-            printf 'bash deploy.sh %q %q %q\n' \
+            printf 'bash deploy.sh %q %q %q %q %q %q %q %q\n' \
               "$KEY_VAULT_NAME" \
               "$IDENTITY_CLIENT_ID" \
-              "$IMAGE_TAG"
+              "$IMAGE_TAG" \
+              "$TAILSCALE_ROUTES" \
+              "$TAILSCALE_TAG" \
+              "$RDS_IP" "$RDS_HOST" "$MYSQL_HOST"
 
             echo 'echo SOL_DR_DEPLOY_SUCCESS'
 
@@ -183,6 +262,7 @@ jobs:
       # ====================================
 
       - name: Deploy WEB and WAS to Azure VM
+        id: azure_vm_deploy
         shell: bash
         run: |
           set -euo pipefail
@@ -205,6 +285,27 @@ jobs:
               for item in data.get("value", [])
           )
 
+          # Only known sanitized markers, never raw Run Command output/secrets.
+          for marker in (
+              "SOL_DR_TAILSCALE_AUTH_SUCCESS", "SOL_DR_TAILSCALE_AUTH_FAILED",
+              "SOL_DR_LOCAL_ROUTING_SUCCESS", "SOL_DR_LOCAL_ROUTING_FAILED",
+              "SOL_DR_TAILSCALE_RDS_TCP_SUCCESS", "SOL_DR_TAILSCALE_RDS_TCP_FAILED",
+          ):
+              if marker in messages:
+                  print(marker)
+
+          for progress in re.findall(
+              r"(?m)^SOL_DR_RDS_WAIT attempt=\d+ status=(?:ROUTE_PENDING|TCP_PENDING|PASS)\s*$",
+              messages,
+          ):
+              print(progress.strip())
+
+          for failure in re.findall(
+              r"SOL_DR_DEPLOY_FAILED stage=[A-Z_]+ line=\d+ exit=\d+",
+              messages,
+          ):
+              print(failure)
+
           if not re.search(
               r"(?m)^SOL_DR_DEPLOY_SUCCESS\s*$",
               messages
@@ -215,6 +316,12 @@ jobs:
 
           print("Azure DR remote deployment: PASS")
           PY
+
+      - name: Diagnose failed Azure-to-RDS path
+        if: failure() && steps.azure_vm_deploy.outcome == 'failure'
+        env:
+          TS_ROUTES_READ_TOKEN: ${{ secrets.TS_ROUTES_READ_TOKEN }}
+        run: bash dr/azure/dr.sh check-network
 
       # ====================================
       # 11. 배포 완료

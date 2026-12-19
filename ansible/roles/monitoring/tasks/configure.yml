@@ -47,6 +47,17 @@
     mode: "0400"
   no_log: true
 
+- name: Write the Azure Monitor client secret
+  ansible.builtin.copy:
+    content: "{{ azure_client_secret }}"
+    dest: "{{ monitoring_dir }}/grafana/secrets/azure_client_secret"
+    owner: "472"
+    group: "472"
+    mode: "0400"
+  no_log: true
+  when: monitoring_azure_enabled | bool
+  notify: Recreate grafana
+
 - name: Write AWS credentials for the CloudWatch exporter
   ansible.builtin.template:
     src: aws.env.j2
@@ -122,3 +133,9 @@
     src: dashboards/
     dest: "{{ monitoring_dir }}/grafana/dashboards/"
     mode: "0644"
+
+# copy는 저장소에서 지운 파일을 서버에서 지우지 않는다.
+- name: Remove the retired Azure DR dashboard
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}/grafana/dashboards/azure-dashboard.json"
+    state: absent

@@ -1,0 +1,78 @@
+name: Azure DR Replication
+on:
+  workflow_call:
+    inputs:
+      operation:
+        required: true
+        type: string
+      daily:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Prepare routers, initialize an EMPTY standby, or verify existing replication"
+        type: choice
+        required: true
+        default: verify
+        options: [check-network, repair-router, repair-network, verify, bootstrap-empty]
+
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: azure-dr-application
+  cancel-in-progress: false
+
+jobs:
+  dr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          allowed-account-ids: "350353785437"
+      - name: Repair AWS subnet router only
+        if: inputs.operation == 'repair-router'
+        run: bash dr/azure/dr.sh repair-router
+      - uses: azure/login@v2
+        if: inputs.operation != 'repair-router'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Run selected operation
+        id: operate
+        if: inputs.operation != 'check-network' && inputs.operation != 'repair-router'
+        env:
+          OPERATION: ${{ inputs.operation }}
+          AZURE_DR_KEY_VAULT_NAME: ${{ vars.AZURE_DR_KEY_VAULT_NAME }}
+          AZURE_DR_IDENTITY_CLIENT_ID: ${{ vars.AZURE_DR_IDENTITY_CLIENT_ID }}
+          AZURE_DR_TAILSCALE_ROUTES: ${{ vars.AZURE_DR_TAILSCALE_ROUTES }}
+          AZURE_DR_TAILSCALE_TAG: ${{ vars.AZURE_DR_TAILSCALE_TAG }}
+          AZURE_MYSQL_SERVER_NAME: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
+          AZURE_MYSQL_ADMIN_PASSWORD: ${{ inputs.operation != 'repair-network' && secrets.AZURE_MYSQL_ADMIN_PASSWORD || '' }}
+          SOL_AZURE_REPL_PASSWORD: ${{ inputs.operation == 'bootstrap-empty' && secrets.SOL_AZURE_REPL_PASSWORD || '' }}
+        run: bash dr/azure/dr.sh "$OPERATION"
+      - name: Check AWS router, Azure routes and RDS security groups
+        if: >-
+          (success() && inputs.operation == 'check-network') ||
+          (!cancelled() && inputs.operation == 'repair-network' &&
+           (steps.operate.outcome == 'success' || steps.operate.outcome == 'failure'))
+        env:
+          TS_ROUTES_READ_TOKEN: ${{ secrets.TS_ROUTES_READ_TOKEN }}
+        run: bash dr/azure/dr.sh check-network
+
+      - name: Initialize only an empty standby or verify its existing channel
+        if: >-
+          success() && inputs.daily && inputs.operation == 'repair-network' &&
+          vars.AZURE_DR_BOOTSTRAP_EMPTY == 'true'
+        env:
+          AZURE_MYSQL_SERVER_NAME: ${{ vars.AZURE_MYSQL_SERVER_NAME }}
+          AZURE_MYSQL_ADMIN_PASSWORD: ${{ secrets.AZURE_MYSQL_ADMIN_PASSWORD }}
+          SOL_AZURE_REPL_PASSWORD: ${{ secrets.SOL_AZURE_REPL_PASSWORD }}
+        run: bash dr/azure/dr.sh bootstrap-empty

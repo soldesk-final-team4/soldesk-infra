@@ -1,0 +1,21 @@
+{
+  "autoApprovers": {
+    "routes": {
+      "10.10.21.0/24": ["tag:sol-aws-router"],
+      "10.10.22.0/24": ["tag:sol-aws-router"],
+      "10.20.21.0/24": ["tag:sol-azure-dr"]
+    }
+  },
+  "grants": [
+    {
+      "src": ["tag:sol-azure-dr", "10.20.21.0/24"],
+      "dst": ["10.10.21.0/24", "10.10.22.0/24"],
+      "ip": ["tcp:3306"]
+    },
+    {
+      "src": ["tag:sol-aws-router"],
+      "dst": ["10.20.21.0/24"],
+      "ip": ["tcp:3306"]
+    }
+  ]
+}

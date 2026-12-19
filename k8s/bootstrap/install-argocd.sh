@@ -81,6 +81,32 @@ kubectl --context "${KUBE_CONTEXT}" wait \
 kubectl --context "${KUBE_CONTEXT}" get nodes \
   -L node.kubernetes.io/instance-type,topology.kubernetes.io/zone
 
+# ==========================================
+# 4-1. Metrics Server 준비 확인
+# ==========================================
+echo "===== Metrics Server API Check ====="
+kubectl --context "${KUBE_CONTEXT}" wait \
+  --for=condition=Available \
+  apiservice/v1beta1.metrics.k8s.io \
+  --timeout=180s
+METRICS_READY=false
+for i in $(seq 1 30); do
+  if kubectl --context "${KUBE_CONTEXT}" \
+    --request-timeout=10s \
+    top nodes
+  then
+    METRICS_READY=true
+    break
+  fi
+  echo "Waiting for Metrics Server: $i/30"
+  sleep 5
+done
+if [[ "${METRICS_READY}" != "true" ]]; then
+  echo "ERROR: Metrics Server is not ready."
+  exit 1
+fi
+echo "Metrics Server readiness: PASS"
+
 # 5. Helm Repository 등록
 
 helm repo add argo \

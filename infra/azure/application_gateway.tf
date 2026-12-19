@@ -50,6 +50,14 @@ resource "azurerm_application_gateway" "dr" {
   location            = var.location
   resource_group_name = var.resource_group_name
 
+  # 필수 Ingress NSG 규칙 및 연결 완료 후 Gateway 생성.
+  # Destroy에서는 Gateway 삭제가 끝날 때까지 필수 규칙을 유지한다.
+  depends_on = [
+    azurerm_subnet_network_security_group_association.this["ingress"],
+    azurerm_network_security_rule.allow_gateway_manager,
+    azurerm_network_security_rule.allow_web_from_internet,
+  ]
+
   # Gateway 가용성 영역
   zones = ["1", "2", "3"]
 
@@ -174,26 +182,6 @@ resource "azurerm_application_gateway" "dr" {
     require_sni = var.dr_https_require_sni
   }
 
-  # ----------------------------------------
-  # 03-7-1. HTTPS Listener - 
-  # ----------------------------------------
-  # 운영 및 상태 검사 도메인의 HTTPS 요청 수신
-  # http_listener {
-  #   name     = "dr-https-listener"
-  #   protocol = "Https"
-
-  #   frontend_ip_configuration_name = local.dr_frontend_ip
-  #   frontend_port_name             = var.dr_https_frontend_port_name
-
-  #   ssl_certificate_name = "SOL-DR-TLS-CERT"
-
-  #   host_names = [
-  #     "soldeskdj.store",
-  #     "azure-health.soldeskdj.store"
-  #   ]
-
-  #   require_sni = var.dr_https_require_sni
-  # }
 
   # ----------------------------------------
   # 03-8. Request Routing Rule

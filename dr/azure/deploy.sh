@@ -1,8 +1,12 @@
 
 #!/usr/bin/env bash
 
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
+
+DEPLOY_STAGE="INITIALIZATION"
+
+trap 'rc=$?; printf "SOL_DR_DEPLOY_FAILED stage=%s line=%s exit=%s\n" "$DEPLOY_STAGE" "$LINENO" "$rc" >&2; exit "$rc"' ERR
 
 # ==========================================
 # 01. 관리자 권한 및 작업 경로 확인
@@ -22,6 +26,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 KEY_VAULT_NAME="${1:?Key Vault name required}"
 IDENTITY_CLIENT_ID="${2:?Identity Client ID required}"
 IMAGE_TAG="${3:?ECR image tag required}"
+TAILSCALE_ROUTES="${4:?Azure advertised routes required}"
+TAILSCALE_TAG="${5:?Expected Tailnet tag required}"
+RDS_IP="${6:?Live RDS private IP required}"
 
 # ==========================================
 # 03. AWS ECR 이미지 주소 설정
@@ -39,6 +46,9 @@ export WAS_IMAGE="${REGISTRY}/sol-was:${IMAGE_TAG}"
 echo "[STEP 1] Docker installation"
 
 bash install-docker.sh
+
+echo "[STEP 1b] Azure Tailscale router enrollment"
+bash install-tailscale.sh "$KEY_VAULT_NAME" "$IDENTITY_CLIENT_ID" "$TAILSCALE_ROUTES" "$TAILSCALE_TAG" "$RDS_IP"
 
 # ==========================================
 # 05. 기존 Compose 프로젝트 확인
@@ -98,7 +108,7 @@ echo "[STEP 2] Key Vault and ECR authentication"
     configure-secrets.py \
     "$KEY_VAULT_NAME" \
     "$IDENTITY_CLIENT_ID" \
-    "$REGISTRY"
+    "$REGISTRY" "${7:?RDS hostname required}" "${8:?Azure MySQL hostname required}"
 
 # ==========================================
 # 08. Docker Compose 구성 검증

@@ -77,6 +77,14 @@ resource "aws_instance" "this" {
     jq --version
     curl --version
 
+    # Install the router bootstrap without putting an auth key in user_data.
+    printf '%s' '${filebase64("${path.module}/configure-tailscale.sh")}' | base64 -d > /usr/local/sbin/sol-aws-configure-tailscale
+    chmod 0700 /usr/local/sbin/sol-aws-configure-tailscale
+    printf '%s' '${filebase64("${path.module}/sol-aws-tailscale.service")}' | base64 -d > /etc/systemd/system/sol-aws-tailscale.service
+    chmod 0644 /etc/systemd/system/sol-aws-tailscale.service
+    systemctl daemon-reload
+    systemctl enable --now --no-block sol-aws-tailscale.service
+
     echo "===== Bastion Initialization Complete ====="
   EOF
 

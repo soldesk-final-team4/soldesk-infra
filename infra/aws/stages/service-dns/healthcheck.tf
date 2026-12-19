@@ -63,7 +63,7 @@ resource "aws_route53_health_check" "secondary" {
   fqdn               = aws_route53_record.azure_health.fqdn
   port               = 443
   type               = "HTTPS"
-  resource_path      = "/api/health"
+  resource_path      = "/api/dr-ready"
   request_interval   = 30
   failure_threshold  = 3
   enable_sni         = true

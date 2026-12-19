@@ -16,6 +16,7 @@ from sqlalchemy import (create_engine, String, Integer, ForeignKey,
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import jwt
+import dr_replication
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 24 * 1024 * 1024
@@ -35,6 +36,9 @@ jwks = jwt.PyJWKClient(f'{ISSUER}/.well-known/jwks.json',
                        timeout=5) if not DEMO else None
 FAILOVER_PARAMETER = os.getenv(
     'DB_FAILOVER_STATE_PARAMETER') if not DEMO else None
+DR_SOURCE = os.getenv("DR_SOURCE_HOST")
+if DR_SOURCE and (DEMO or FAILOVER_PARAMETER):
+    raise RuntimeError("Azure DR requires a direct Azure MySQL connection")
 engine = None
 Session = None
 active_secret_arn = None
@@ -44,6 +48,9 @@ route_lock = RLock()
 
 if not FAILOVER_PARAMETER:
     db_url, db_args = database_settings(DEMO)
+    if DR_SOURCE and (db_url.username != 'soldeskadmin' or
+                      not (db_url.host or '').endswith('.mysql.database.azure.com')):
+        raise RuntimeError('Unexpected Azure MySQL connection')
     engine = create_engine(db_url, connect_args=db_args,
                            pool_pre_ping=True, pool_recycle=300)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
@@ -321,6 +328,13 @@ def ready():
         g.db.execute(text('SELECT 1'))
     elif tuple(g.db.execute(text('SELECT @@read_only, @@super_read_only')).one()) != (0, 0):
         return jsonify(status='not-ready'), 503
+    return jsonify(status='ready')
+
+
+@app.get('/api/dr-ready')
+def dr_ready():
+    if not DR_SOURCE or not dr_replication.ready(g.db, DR_SOURCE):
+        return jsonify(status='unavailable'), 503
     return jsonify(status='ready')
 
 

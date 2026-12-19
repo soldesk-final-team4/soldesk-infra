@@ -4,7 +4,7 @@
 # ==========================================
 locals {
   dr_vm_name       = "SOL-DR-app-vm"
-  dr_vm_private_ip = "10.20.11.5"
+  dr_vm_private_ip = "10.20.11.4"
 }
 
 # ==========================================
@@ -17,8 +17,8 @@ resource "azurerm_network_interface" "dr_app" {
   location            = var.location
   resource_group_name = var.resource_group_name
 
-  # IP 전달 기능 비활성화
-  ip_forwarding_enabled = false
+  # IP 전달 기능 활성화
+  ip_forwarding_enabled = true
   # 가속 네트워킹 활성화
   accelerated_networking_enabled = true
   ip_configuration {
@@ -28,7 +28,8 @@ resource "azurerm_network_interface" "dr_app" {
     subnet_id = azurerm_subnet.this["app"].id
 
     # 사설 IPv4 주소 동적 할당
-    private_ip_address_allocation = "Dynamic"
+    private_ip_address_allocation = "Static"
+    private_ip_address            = local.dr_vm_private_ip
     private_ip_address_version    = "IPv4"
   }
 
