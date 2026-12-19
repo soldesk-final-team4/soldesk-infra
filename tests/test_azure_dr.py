@@ -10,7 +10,7 @@ import replicate as dr
 from dr_replication import channel_ready
 
 HOST = "sol-rds-mysql.test.ap-northeast-2.rds.amazonaws.com"
-GOOD = dict(Source_User="sol_azure_repl", Source_Host=HOST, Source_Port=3306,
+GOOD = dict(Source_User="soldining_dr_repl", Source_Host=HOST, Source_Port=3306,
             Source_UUID="uuid", Source_SSL_Allowed="Yes", Replica_SQL_Running="Yes",
             Replica_IO_Running="Yes", Last_SQL_Errno=0, Last_IO_Errno=0,
             Seconds_Behind_Source=0, Read_Source_Log_Pos=342, Exec_Source_Log_Pos=342,
@@ -94,7 +94,7 @@ class AzureDRTests(unittest.TestCase):
             dr.run_sql(src, dst, HOST, "10.10.1.11", "test", True, lambda *a: None)
         password.assert_called_once_with("SOL_AZURE_REPL_PASSWORD")
         verify.assert_called_once_with(src, dst, HOST, "uuid")
-        self.assertTrue(any(db is src and "sol_azure_repl" in sql for db, sql in calls))
+        self.assertTrue(any(db is src and "soldining_dr_repl" in sql for db, sql in calls))
         for db, sql in calls:
             if db is dst:
                 self.assertNotRegex(sql.upper(), r"USER|GRANT|REVOKE")
